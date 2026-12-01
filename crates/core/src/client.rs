@@ -240,14 +240,20 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
 }
 
 /// Extracts `(code, message)` from an error body. Accepts both
-/// `{"error": {"code", "message"}}` and flat `{"error": "code", "message"}`.
+/// `{"error": {"code", "message"}}` and flat `{"error": "code", "message"}`,
+/// and Google's, which wraps the envelope in an array and puts a number in
+/// `code` and the name in `status` (`[{"error": {"code": 404, "status":
+/// "NOT_FOUND", "message"}}]`).
 pub(crate) fn parse_error_body(text: &str) -> (Option<String>, Option<String>) {
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
+    let Ok(mut value) = serde_json::from_str::<Value>(text) else {
         return (None, None);
     };
+    if let Some(first) = value.as_array_mut().and_then(|all| all.first_mut()) {
+        value = first.take();
+    }
     let error = value.get("error").unwrap_or(&value);
     let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    let code = field(error, "code").or_else(|| error.as_str().map(str::to_owned));
+    let code = field(error, "code").or_else(|| field(error, "status")).or_else(|| error.as_str().map(str::to_owned));
     let message = field(error, "message").or_else(|| field(&value, "message"));
     (code, message)
 }
@@ -318,6 +324,9 @@ mod tests {
         let flat = r#"{"error":"authorization_pending","message":"Not yet"}"#;
         assert_eq!(parse_error_body(flat), (Some("authorization_pending".into()), Some("Not yet".into())));
         assert_eq!(parse_error_body("<html>"), (None, None));
+        let google = r#"[{"error":{"code":404,"message":"models/x is not found","status":"NOT_FOUND"}}]"#;
+        assert_eq!(parse_error_body(google), (Some("NOT_FOUND".into()), Some("models/x is not found".into())));
+        assert_eq!(parse_error_body("[]"), (None, None));
     }
 
     #[test]
