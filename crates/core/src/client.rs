@@ -85,7 +85,44 @@ pub struct Model {
     pub supported_parameters: Vec<String>,
 }
 
+/// Parts of the ids of models that cannot hold a conversation: speech,
+/// images, video, music, embeddings and the like, which providers such as
+/// Google list beside their chat models.
+const NOT_CHAT: [&str; 16] = [
+    "embed",
+    "tts",
+    "imagen",
+    "-image",
+    "veo",
+    "lyria",
+    "aqa",
+    "audio",
+    "speech",
+    "transcribe",
+    "whisper",
+    "dall-e",
+    "moderation",
+    "rerank",
+    "-live",
+    "robotics",
+];
+
 impl Model {
+    /// Whether the model looks made for conversation, judged by its id.
+    #[must_use]
+    pub fn chats(&self) -> bool {
+        let id = self.id.to_lowercase();
+        !NOT_CHAT.iter().any(|part| id.contains(part))
+    }
+
+    /// Whether the model is a preview or experiment, by its id: one that
+    /// may be withdrawn, so a poor default.
+    #[must_use]
+    pub fn trial(&self) -> bool {
+        let id = self.id.to_lowercase();
+        id.contains("preview") || id.contains("exp")
+    }
+
     /// Whether the model may be sent a sampling temperature: unless its
     /// server lists what it takes and leaves temperature out.
     #[must_use]
@@ -281,6 +318,26 @@ mod tests {
             Usage { input_tokens: 1_000_000, output_tokens: 0, cached_tokens: 600_000, cache_write_tokens: 100_000 };
         assert!((cached.cost(usage) - (0.6 + 0.12 + 0.25)).abs() < 1e-9);
         assert_eq!(cached.context_window, 1_000_000);
+    }
+
+    #[test]
+    fn chat_models_are_told_from_the_rest() {
+        let model = |id: &str| Model { id: id.into(), ..Model::default() };
+        for id in ["models/gemini-2.5-flash", "gpt-5", "claude-sonnet-5.5", "gemma-4-27b-it", "meta/llama-4"] {
+            assert!(model(id).chats(), "{id}");
+        }
+        for id in [
+            "models/gemini-2.5-flash-preview-tts",
+            "models/gemini-2.5-flash-image",
+            "models/text-embedding-004",
+            "models/imagen-4.0-generate-001",
+            "models/veo-3.0-generate-001",
+            "models/gemini-2.5-flash-native-audio-latest",
+            "models/gemini-live-2.5-flash",
+        ] {
+            assert!(!model(id).chats(), "{id}");
+        }
+        assert!(model("models/gemini-3-pro-preview").trial() && !model("models/gemini-2.5-pro").trial());
     }
 
     #[test]

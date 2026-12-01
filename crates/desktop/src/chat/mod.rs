@@ -150,6 +150,18 @@ impl Reasoning {
     }
 }
 
+/// The model to use when the one picked last is not offered: the default,
+/// else the first that can chat (providers list speech, image and embedding
+/// models too, which answer a conversation with an error), stable ones
+/// before previews, else the first.
+fn fallback_model(models: &[Model]) -> Option<&Model> {
+    models
+        .iter()
+        .find(|m| m.id == DEFAULT_MODEL)
+        .or_else(|| models.iter().filter(|m| m.chats()).min_by_key(|m| m.trial()))
+        .or(models.first())
+}
+
 /// `reasoning` if `model` takes it (or the list does not say), else the
 /// model's default.
 fn usable(models: &[Model], model: &str, reasoning: Reasoning) -> Reasoning {
@@ -1245,7 +1257,7 @@ impl Chat {
     pub fn set_models(&mut self, models: Vec<Model>) {
         self.models_error = None;
         if !models.iter().any(|m| m.id == self.model)
-            && let Some(fallback) = models.iter().find(|m| m.id == DEFAULT_MODEL).or(models.first())
+            && let Some(fallback) = fallback_model(&models)
         {
             self.model.clone_from(&fallback.id);
         }
@@ -2244,6 +2256,28 @@ mod tests {
         let mut actions = Vec::new();
         chat.commit_title(&mut actions);
         assert!(actions.is_empty(), "unchanged, nothing to save");
+    }
+
+    #[test]
+    fn a_new_provider_falls_back_to_a_model_that_chats() {
+        let model = |id: &str| Model { id: id.into(), ..Model::default() };
+        let mut chat = Chat::new(Some("gone".into()), Reasoning::Auto, Vec::new());
+        let google = [
+            "models/embedding-001",
+            "models/gemini-2.5-flash-preview-tts",
+            "models/gemini-3-pro-preview",
+            "models/gemini-2.5-flash",
+        ];
+        chat.set_models(google.map(model).to_vec());
+        assert_eq!(chat.model, "models/gemini-2.5-flash", "a stable chat model, not the first listed");
+        chat.model = "gone".into();
+        chat.set_models(vec![model("models/embedding-001"), model("models/gemini-3-pro-preview")]);
+        assert_eq!(chat.model, "models/gemini-3-pro-preview", "a preview over one that cannot chat");
+        chat.set_models(vec![model(DEFAULT_MODEL), model("models/gemini-3-pro-preview")]);
+        assert_eq!(chat.model, "models/gemini-3-pro-preview", "still offered: kept");
+        chat.model = "gone".into();
+        chat.set_models(vec![model("x"), model(DEFAULT_MODEL)]);
+        assert_eq!(chat.model, DEFAULT_MODEL);
     }
 
     #[test]
