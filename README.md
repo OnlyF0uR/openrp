@@ -243,8 +243,12 @@ cargo clippy --workspace --all-targets
   with a Cloudflare API token as the key) takes any of its endpoints. Claude (`anthropic/…`
   models) always speaks Messages at `/ai/v1/messages`, with prompt caching; other models speak
   Chat Completions (`@cf/…` ones included), unless the address ends in `/messages`; requests go through the account's `default` gateway, and since
-  Cloudflare lists no models, their names are typed in the model menu. The model must support
-  tool calls.
+  Cloudflare lists no models, their names are typed in the model menu. Google's Gemini API
+  (`https://generativelanguage.googleapis.com/v1beta/openai`, with a Gemini API key) speaks Chat
+  Completions: its errors show in Google's own words, and the thought signatures its models attach
+  to tool calls go back with them, as they require. When the model you used last is not offered,
+  the app picks one that can chat (not a speech, image or embedding model), stable before preview.
+  For stories the model must support tool calls; chats need none.
 - **The window remembers** its size and whether it was maximized.
 - **Zoom** (Ctrl/Cmd + and -, Ctrl/Cmd+0 resets): everything grows or shrinks, from 50% to 200%,
   in steps of 10%; kept for the next start.

@@ -528,7 +528,8 @@ pub fn greeting(character: &str, text: &str) -> StoredMessage {
     let arguments =
         json!({ "scene": "", "introduce": [], "messages": [{ "character": character, "action": "", "text": text }] })
             .to_string();
-    let call = ToolCall { call_id: format!("call_{}", new_id()), name: SPEAK.to_owned(), arguments };
+    let call =
+        ToolCall { call_id: format!("call_{}", new_id()), name: SPEAK.to_owned(), arguments, extra: String::new() };
     let mut message = StoredMessage::new(Role::Assistant, String::new());
     message.tool_calls.push(ToolResult { call, output: "Spoken.".to_owned() });
     message
@@ -978,7 +979,7 @@ pub fn parse(markdown: &str) -> Vec<Part> {
 /// With no speak call yet, one is added.
 pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
     let (mut scene, mut introduce, mut leave, mut outputs) = (String::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut at, mut call_id) = (None, None);
+    let (mut at, mut call_id, mut extra) = (None, None, None);
     let mut kept = Vec::with_capacity(calls.len());
     for result in calls.drain(..) {
         if result.call.name != SPEAK {
@@ -987,6 +988,8 @@ pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
         }
         at.get_or_insert(kept.len());
         call_id.get_or_insert(result.call.call_id);
+        // What the provider attached to it (Google's signature) stays with it.
+        extra.get_or_insert(result.call.extra);
         if let Ok(args) = serde_json::from_str::<Value>(&result.call.arguments) {
             if scene.is_empty() {
                 args.get("scene").and_then(Value::as_str).unwrap_or_default().clone_into(&mut scene);
@@ -1010,6 +1013,7 @@ pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
             call_id: call_id.unwrap_or_else(|| format!("call_{}", new_id())),
             name: SPEAK.into(),
             arguments,
+            extra: extra.unwrap_or_default(),
         };
         let output = if outputs.is_empty() { "Spoken.".to_owned() } else { outputs.join(" ") };
         kept.insert(at.unwrap_or(kept.len()), ToolResult { call, output });
@@ -1144,7 +1148,7 @@ mod tests {
     }
 
     fn call(name: &str, arguments: &Value) -> ToolCall {
-        ToolCall { call_id: "c".into(), name: name.into(), arguments: arguments.to_string() }
+        ToolCall { call_id: "c".into(), name: name.into(), arguments: arguments.to_string(), extra: String::new() }
     }
 
     fn member(name: &str, present: bool) -> CastMember {
@@ -1358,7 +1362,12 @@ mod tests {
     #[test]
     fn edits_rewrite_the_speak_call() {
         let speak = |id: &str, args: Value| ToolResult {
-            call: ToolCall { call_id: id.into(), name: SPEAK.into(), arguments: args.to_string() },
+            call: ToolCall {
+                call_id: id.into(),
+                name: SPEAK.into(),
+                arguments: args.to_string(),
+                extra: String::new(),
+            },
             output: "Spoken.".into(),
         };
         let created = ToolResult {
@@ -1547,7 +1556,7 @@ mod tests {
         );
         assert!(
             run(
-                &ToolCall { call_id: "c".into(), name: SPEAK.into(), arguments: "{".into() },
+                &ToolCall { call_id: "c".into(), name: SPEAK.into(), arguments: "{".into(), extra: String::new() },
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1593,8 +1602,13 @@ mod tests {
             "never undescribed"
         );
         assert!(
-            generated(&ToolCall { call_id: "c".into(), name: CREATE_CHARACTER.into(), arguments: "{".into() })
-                .is_none()
+            generated(&ToolCall {
+                call_id: "c".into(),
+                name: CREATE_CHARACTER.into(),
+                arguments: "{".into(),
+                extra: String::new()
+            })
+            .is_none()
         );
     }
 }

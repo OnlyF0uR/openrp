@@ -20,7 +20,7 @@ pub(crate) fn stream(
     cancel: &AtomicBool,
     on_event: &mut dyn FnMut(StreamEvent),
 ) -> Result<bool> {
-    let response = client.post("/chat/completions", &body(request))?;
+    let response = client.post("/chat/completions", &body(request, client.google))?;
     let mut chunks = Chunks::default();
     let done = read_events(response, cancel, on_event, |event, on_event| chunks.data(&event.data, on_event))?;
     // Some servers close the stream after the last chunk without `[DONE]`.
@@ -31,16 +31,28 @@ pub(crate) fn stream(
     Ok(false)
 }
 
+/// What Google's models are sent with a call that came without a thought
+/// signature (one the app wrote, or one cut short): its documented value
+/// for skipping the check, which would otherwise refuse the call with a 400.
+const NO_SIGNATURE: &str = "skip_thought_signature_validator";
+
 /// The Chat Completions body for `request`: instructions become the system
-/// message, and a reply's calls join its assistant message.
-fn body(request: &ResponseRequest<'_>) -> Value {
+/// message, and a reply's calls join its assistant message, each with what
+/// the provider attached to it (`extra_content`). For `google`, a call
+/// without it gets [`NO_SIGNATURE`].
+fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
     let mut messages: Vec<Value> =
         request.instructions.map(|text| json!({ "role": "system", "content": text })).into_iter().collect();
     for item in request.input {
         match item {
             InputItem::Message { role, text } => messages.push(json!({ "role": role, "content": text })),
-            InputItem::ToolCall(call) => {
-                let call = json!({ "id": call.call_id, "type": "function", "function": { "name": call.name, "arguments": call.arguments } });
+            InputItem::ToolCall(made) => {
+                let mut call = json!({ "id": made.call_id, "type": "function", "function": { "name": made.name, "arguments": made.arguments } });
+                match serde_json::from_str::<Value>(&made.extra) {
+                    Ok(extra) if extra.is_object() => call["extra_content"] = extra,
+                    _ if google => call["extra_content"] = json!({ "google": { "thought_signature": NO_SIGNATURE } }),
+                    _ => {}
+                }
                 match messages.last_mut() {
                     Some(last) if last["role"] == "assistant" => {
                         match last.get_mut("tool_calls").and_then(Value::as_array_mut) {
@@ -144,6 +156,10 @@ impl Chunks {
             if made.call_id.is_empty() {
                 field("/id").clone_into(&mut made.call_id);
             }
+            // Google's thought signature, which must go back with the call.
+            if let Some(extra) = call.get("extra_content").filter(|e| e.is_object() && made.extra.is_empty()) {
+                made.extra = extra.to_string();
+            }
             if made.name.is_empty() {
                 field("/function/name").clone_into(&mut made.name);
             }
@@ -189,7 +205,12 @@ mod tests {
     #[test]
     fn requests_translate() {
         let call = |id: &str| {
-            InputItem::ToolCall(ToolCall { call_id: id.into(), name: "speak".into(), arguments: "{}".into() })
+            InputItem::ToolCall(ToolCall {
+                call_id: id.into(),
+                name: "speak".into(),
+                arguments: "{}".into(),
+                extra: String::new(),
+            })
         };
         let input = [
             InputItem::text(Role::User, "hi"),
@@ -211,8 +232,9 @@ mod tests {
             tool_choice: Some(ToolChoice::Function("speak")),
             temperature: Some(1.2),
         };
-        let body = body(&request);
+        let body = body(&request, false);
         let messages = body["messages"].as_array().unwrap();
+        assert!(messages[2]["tool_calls"][0].get("extra_content").is_none(), "nothing added for others");
         let roles: Vec<&str> = messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["system", "user", "assistant", "tool", "tool", "assistant"]);
         assert_eq!(messages[2]["content"], "Hello.", "calls join the reply's text");
@@ -251,9 +273,41 @@ mod tests {
         assert_eq!(done.incomplete.as_deref(), Some("max_output_tokens"));
         assert_eq!(
             done.tool_calls[0],
-            ToolCall { call_id: "c1".into(), name: "speak".into(), arguments: r#"{"a":1}"#.into() }
+            ToolCall {
+                call_id: "c1".into(),
+                name: "speak".into(),
+                arguments: r#"{"a":1}"#.into(),
+                extra: String::new()
+            }
         );
         assert_eq!(done.tool_calls[1].call_id, "call_1", "a call without an id gets one");
+    }
+
+    #[test]
+    fn google_signatures_go_back_with_their_calls() {
+        let mut chunks = Chunks::default();
+        let first = r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","extra_content":{"google":{"thought_signature":"SIG"}},"function":{"name":"speak","arguments":"{}"}}]}}]}"#;
+        chunks.data(first, &mut |_| {}).unwrap();
+        let second = r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"remember","arguments":"{}"}}]}}]}"#;
+        chunks.data(second, &mut |_| {}).unwrap();
+        let calls = chunks.completion().tool_calls;
+        assert_eq!(calls[0].extra, r#"{"google":{"thought_signature":"SIG"}}"#);
+        assert!(calls[1].extra.is_empty(), "only the first call of a step carries one");
+
+        let input: Vec<InputItem> = calls.into_iter().map(InputItem::ToolCall).collect();
+        let request = ResponseRequest {
+            model: "m",
+            instructions: None,
+            reasoning: None,
+            input: &input,
+            tools: &[],
+            tool_choice: None,
+            temperature: None,
+        };
+        let body = body(&request, true);
+        let sent = &body["messages"][0]["tool_calls"];
+        assert_eq!(sent[0]["extra_content"]["google"]["thought_signature"], "SIG", "sent back as received");
+        assert_eq!(sent[1]["extra_content"]["google"]["thought_signature"], NO_SIGNATURE, "none: told to skip");
     }
 
     #[test]

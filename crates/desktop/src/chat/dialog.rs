@@ -1368,6 +1368,7 @@ mod tests {
             call_id: "c".into(),
             name: tools::CREATE_CHARACTER.into(),
             arguments: r#"{"name":"Cato","description":"A career."}"#.into(),
+            extra: String::new(),
         };
         chat.character_generated(job.conversation, job.request, Ok(Some(call)));
         let form = chat.character_form().unwrap();

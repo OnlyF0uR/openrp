@@ -424,6 +424,7 @@ mod tests {
             call_id: format!("c{}", job.stream),
             name: super::super::tools::SPEAK.into(),
             arguments: args.into(),
+            extra: String::new(),
         };
         let completion =
             Completion { tool_calls: vec![call], usage: openrp_core::Usage::new(10, 5), ..Completion::default() };
@@ -495,6 +496,7 @@ mod tests {
             call_id: format!("c{}", job.stream),
             name: super::super::tools::SPEAK.into(),
             arguments: args.into(),
+            extra: String::new(),
         };
         let completion =
             Completion { tool_calls: vec![call], usage: openrp_core::Usage::new(10, 5), ..Completion::default() };

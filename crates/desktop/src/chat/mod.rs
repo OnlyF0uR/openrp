@@ -2438,7 +2438,7 @@ mod tests {
     /// so no one needs casting (the result only warns).
     fn said(text: &str) -> ToolCall {
         let arguments = serde_json::json!({ "messages": [{ "character": "Gale", "text": text }] }).to_string();
-        ToolCall { call_id: format!("said-{text}"), name: tools::SPEAK.into(), arguments }
+        ToolCall { call_id: format!("said-{text}"), name: tools::SPEAK.into(), arguments, extra: String::new() }
     }
 
     /// Completes `job` with `text` said and `completion`'s other fields.
@@ -2525,6 +2525,7 @@ mod tests {
             call_id: "m".into(),
             name: tools::REMEMBER.into(),
             arguments: r#"{"memories":["Late."]}"#.into(),
+            extra: String::new(),
         };
         let id = c.id;
         chat.memories_reviewed(id, review.request, Ok((Some(remember), Usage::default())), &mut Vec::new());
@@ -2654,6 +2655,7 @@ mod tests {
             call_id: "r".into(),
             name: tools::REMEMBER.into(),
             arguments: r#"{"memories":["Gale promised to return."]}"#.into(),
+            extra: String::new(),
         };
         let completion = Completion { tool_calls: vec![said("I will."), remember], ..Completion::default() };
         assert!(next_send(finish(&mut chat, &job, completion)).is_none(), "speech ends the turn");
@@ -2685,6 +2687,7 @@ mod tests {
             call_id: "m".into(),
             name: tools::REMEMBER.into(),
             arguments: arguments.into(),
+            extra: String::new(),
         };
 
         // One at a time, even when asked.
@@ -2850,6 +2853,7 @@ mod tests {
             call_id: "c0".into(),
             name: tools::SPEAK.into(),
             arguments: r#"{"lines":[{"character":"Katniss","text":"Who's there?"}]}"#.into(),
+            extra: String::new(),
         };
         assert!(
             start_over(&mut chat, &job, Completion { tool_calls: vec![asked], ..Completion::default() }).is_none(),
@@ -2862,6 +2866,7 @@ mod tests {
             call_id: "c1".into(),
             name: tools::CREATE_CHARACTER.into(),
             arguments: r#"{"name":"Cato","description":"A career."}"#.into(),
+            extra: String::new(),
         };
         let fresh = start_over(&mut chat, &job, Completion { tool_calls: vec![created], ..Completion::default() });
         let next = fresh.expect("the model continues after creating a character");
@@ -2876,8 +2881,7 @@ mod tests {
         let spoken = ToolCall {
             call_id: "c2".into(),
             name: tools::SPEAK.into(),
-            arguments: r#"{"lines":[{"character":"Cato","action":"grins","text":"Found you."},{"character":"Katniss","text":"Run!"}]}"#.into(),
-        };
+            arguments: r#"{"lines":[{"character":"Cato","action":"grins","text":"Found you."},{"character":"Katniss","text":"Run!"}]}"#.into(), extra: String::new() };
         assert!(
             start_over(&mut chat, &next, Completion { tool_calls: vec![spoken], ..Completion::default() }).is_none()
         );
@@ -2927,6 +2931,7 @@ mod tests {
                 call_id: format!("c{rounds}"),
                 name: tools::CREATE_CHARACTER.into(),
                 arguments: format!(r#"{{"name":"N{rounds}","description":""}}"#),
+                extra: String::new(),
             };
             match start_over(&mut chat, &job, Completion { tool_calls: vec![call], ..Completion::default() }) {
                 Some(next) => {
@@ -2953,11 +2958,13 @@ mod tests {
             call_id: "s".into(),
             name: tools::SPEAK.into(),
             arguments: r#"{"lines":[{"character":"Mira","action":"wipes a glass","text":"What'll it be?"}]}"#.into(),
+            extra: String::new(),
         };
         let create = ToolCall {
             call_id: "c".into(),
             name: tools::CREATE_CHARACTER.into(),
             arguments: r#"{"name":"Mira","description":"The barkeep."}"#.into(),
+            extra: String::new(),
         };
         let next = start_over(&mut chat, &job, Completion { tool_calls: vec![speak, create], ..Completion::default() });
         assert!(next.is_none(), "she spoke: the turn is over");
@@ -2976,7 +2983,12 @@ mod tests {
         // Introduced in the speak call itself: cast at once, nothing to repair.
         let job = start(&mut chat, "I enter the cantina.");
         let introduced = r#"{"introduce":[{"name":"Rex","description":"A clone captain."}],"lines":[{"character":"Rex","text":"General."}]}"#;
-        let speak = ToolCall { call_id: "s1".into(), name: tools::SPEAK.into(), arguments: introduced.into() };
+        let speak = ToolCall {
+            call_id: "s1".into(),
+            name: tools::SPEAK.into(),
+            arguments: introduced.into(),
+            extra: String::new(),
+        };
         assert!(start_over(&mut chat, &job, Completion { tool_calls: vec![speak], ..Completion::default() }).is_none());
         assert!(
             chat.current().cast.iter().any(|m| m.name == "Rex" && m.description == "A clone captain." && m.present)
@@ -2990,7 +3002,12 @@ mod tests {
         let job = start(&mut chat, "Who else is here?");
         let skipped =
             r#"{"introduce":[],"lines":[{"character":"Kicker","action":"checks his rifle","text":"Just us, sir."}]}"#;
-        let speak = ToolCall { call_id: "s2".into(), name: tools::SPEAK.into(), arguments: skipped.into() };
+        let speak = ToolCall {
+            call_id: "s2".into(),
+            name: tools::SPEAK.into(),
+            arguments: skipped.into(),
+            extra: String::new(),
+        };
         let repair = start_over(&mut chat, &job, Completion { tool_calls: vec![speak], ..Completion::default() })
             .expect("a repair");
         assert!(!chat.current().cast.iter().any(|m| m.name == "Kicker"));
@@ -3005,6 +3022,7 @@ mod tests {
             call_id: "c1".into(),
             name: tools::CREATE_CHARACTER.into(),
             arguments: r#"{"name":"Kicker","description":"A clone trooper."}"#.into(),
+            extra: String::new(),
         };
         assert!(
             start_over(&mut chat, &repair, Completion { tool_calls: vec![described], ..Completion::default() })
@@ -3017,7 +3035,12 @@ mod tests {
         // A model that never describes them gives up after the bounded rounds.
         let skipped = r#"{"introduce":[],"lines":[{"character":"Echo","text":"Hey."}]}"#;
         let mut job = next;
-        let mut calls = vec![ToolCall { call_id: "s3".into(), name: tools::SPEAK.into(), arguments: skipped.into() }];
+        let mut calls = vec![ToolCall {
+            call_id: "s3".into(),
+            name: tools::SPEAK.into(),
+            arguments: skipped.into(),
+            extra: String::new(),
+        }];
         let mut rounds = 0;
         while let Some(again) =
             start_over(&mut chat, &job, Completion { tool_calls: std::mem::take(&mut calls), ..Completion::default() })
@@ -3028,6 +3051,7 @@ mod tests {
                 call_id: format!("x{rounds}"),
                 name: tools::CREATE_CHARACTER.into(),
                 arguments: r#"{"name":"Echo","description":""}"#.into(),
+                extra: String::new(),
             }];
         }
         assert_eq!(rounds, 3);

@@ -35,6 +35,9 @@ pub struct Client {
     pub(crate) anthropic: bool,
     /// Whether the provider is Cloudflare's AI REST API (AI Gateway).
     cloudflare: bool,
+    /// Whether the provider is Google's Gemini API, whose models want their
+    /// thought signatures back with every call of the current turn.
+    pub(crate) google: bool,
 }
 
 impl std::fmt::Debug for Client {
@@ -178,7 +181,8 @@ impl Client {
             Some(root) => root,
             None => base.to_owned(),
         };
-        Self { agent, base, token: api_key, anthropic, cloudflare }
+        let google = on("generativelanguage.googleapis.com");
+        Self { agent, base, token: api_key, anthropic, cloudflare, google }
     }
 
     /// Lists the available chat models.

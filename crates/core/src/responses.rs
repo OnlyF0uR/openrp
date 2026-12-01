@@ -78,6 +78,12 @@ pub struct ToolCall {
     pub name: String,
     /// Arguments as a JSON object in text form.
     pub arguments: String,
+    /// What the provider attached to the call, as JSON text, to send back
+    /// with it unchanged: Google's `extra_content`, which holds the thought
+    /// signature its models require on the calls of the current turn.
+    /// Empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub extra: String,
 }
 
 /// One item of a request's `input`.

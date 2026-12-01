@@ -1027,7 +1027,12 @@ mod tests {
     fn tool_results_and_older_casts_load() {
         let mut reply = StoredMessage::new(Role::Assistant, "The arena hums.".into());
         reply.tool_calls.push(ToolResult {
-            call: crate::responses::ToolCall { call_id: "c1".into(), name: "speak".into(), arguments: "{}".into() },
+            call: crate::responses::ToolCall {
+                call_id: "c1".into(),
+                name: "speak".into(),
+                arguments: "{}".into(),
+                extra: String::new(),
+            },
             output: "Spoken.".into(),
         });
         let json = serde_json::to_string(&reply).unwrap();

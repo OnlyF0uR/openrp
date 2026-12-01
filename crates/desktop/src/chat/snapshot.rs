@@ -146,6 +146,7 @@ fn story(dir: &Path) -> Chat {
             call_id: id.into(),
             name: tools::SPEAK.into(),
             arguments: json!({ "scene": "", "introduce": [], "messages": messages }).to_string(),
+            extra: String::new(),
         },
         output: String::new(),
     };

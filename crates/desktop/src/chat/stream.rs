@@ -731,8 +731,12 @@ impl Entry {
     fn keep_streamed_speech(&mut self) {
         for call in std::mem::take(&mut self.streaming_calls) {
             let Some(arguments) = tools::parse_partial(&call.arguments) else { continue };
-            let call =
-                ToolCall { call_id: format!("call_{}", new_id()), name: call.name, arguments: arguments.to_string() };
+            let call = ToolCall {
+                call_id: format!("call_{}", new_id()),
+                name: call.name,
+                arguments: arguments.to_string(),
+                extra: String::new(),
+            };
             let output = "Not run: the reply stopped before this call was complete.".to_owned();
             self.message.tool_calls.push(ToolResult { call, output });
         }
@@ -1623,7 +1627,12 @@ mod tests {
     #[test]
     fn tool_calls_go_back_with_their_results() {
         let mut reply = StoredMessage::new(Role::Assistant, String::new());
-        let call = openrp_core::ToolCall { call_id: "c".into(), name: tools::SPEAK.into(), arguments: "{}".into() };
+        let call = openrp_core::ToolCall {
+            call_id: "c".into(),
+            name: tools::SPEAK.into(),
+            arguments: "{}".into(),
+            extra: String::new(),
+        };
         reply.tool_calls.push(ToolResult { call, output: "Spoken.".into() });
         let items = input_items(&[StoredMessage::new(Role::User, "Hi".into()), reply]);
         assert_eq!(items.len(), 3, "a reply of only calls sends no empty text");

@@ -193,7 +193,12 @@ impl Blocks {
                 if block["type"] == "tool_use" && self.calls.len() < MAX_CALLS && self.call(index).is_none() {
                     let field = |key: &str| block.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
                     on_event(StreamEvent::ToolCallStarted { index, name: field("name") });
-                    let call = ToolCall { call_id: field("id"), name: field("name"), arguments: String::new() };
+                    let call = ToolCall {
+                        call_id: field("id"),
+                        name: field("name"),
+                        arguments: String::new(),
+                        extra: String::new(),
+                    };
                     self.calls.push((index, call));
                 }
             }
@@ -273,7 +278,12 @@ mod tests {
     #[test]
     fn requests_translate() {
         let call = |id: &str| {
-            InputItem::ToolCall(ToolCall { call_id: id.into(), name: "speak".into(), arguments: "{\"a\":1}".into() })
+            InputItem::ToolCall(ToolCall {
+                call_id: id.into(),
+                name: "speak".into(),
+                arguments: "{\"a\":1}".into(),
+                extra: String::new(),
+            })
         };
         let output = |id: &str| InputItem::ToolOutput { call_id: id.into(), output: "ok".into() };
         let input = [
@@ -353,7 +363,12 @@ mod tests {
         assert_eq!(done.incomplete.as_deref(), Some("max_output_tokens"));
         assert_eq!(
             done.tool_calls[0],
-            ToolCall { call_id: "t1".into(), name: "speak".into(), arguments: r#"{"a":1}"#.into() }
+            ToolCall {
+                call_id: "t1".into(),
+                name: "speak".into(),
+                arguments: r#"{"a":1}"#.into(),
+                extra: String::new()
+            }
         );
         assert_eq!(done.tool_calls[1].arguments, "{}");
     }
