@@ -827,6 +827,16 @@ impl App {
                 let result = client.stream_response(&request, &job.cancel, |event| {
                     let _ = proxy.send_event(WorkerEvent::Stream { conversation, stream, event });
                 });
+                // What was asked and what came back, without the story's
+                // words, so a refusal can be traced; the screen shows it too.
+                if let Err(error) = &result {
+                    let choice = job.tool_choice.map_or("auto".to_owned(), |c| format!("{c:?}"));
+                    log::error(format!(
+                        "reply from {} failed: {error}\n  request: {} (tool choice {choice})",
+                        job.model,
+                        chat::request_shape(&input)
+                    ));
+                }
                 WorkerEvent::StreamEnded { conversation, stream, result }
             }),
             // ponytail: not streamed, cancellable or billed to the story; the

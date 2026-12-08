@@ -10,11 +10,16 @@
 //! 3. a name whose words are all part of exactly one character's name (or
 //!    one of theirs all part of it), ignoring "the", "a" and "an". Two
 //!    candidates mean no match: guessing would merge different people.
+//!
+//! A word models use for the user ("You", "User", "Player", `{{user}}`)
+//! means the user's character, unless someone in the story has that name.
 
 use openrp_core::{CastMember, Player};
 
 /// Words that never tell names apart.
 const FILLER: [&str; 3] = ["the", "a", "an"];
+/// What models call the user's character when they write for them.
+const STAND_INS: [&str; 5] = ["you", "user", "player", "me", "the user"];
 
 /// `name` folded for comparing: lower case, letters and digits only, one
 /// space between words.
@@ -85,6 +90,9 @@ pub fn resolve(cast: &[CastMember], player: Option<&Player>, name: &str) -> Opti
     if let Some((who, ..)) = people().find(|(_, _, aliases)| aliases.iter().any(|a| same(a, name))) {
         return Some(who);
     }
+    if STAND_INS.contains(&fold(name).as_str()) {
+        return Some(Who::Player);
+    }
     let mut matches =
         people().filter(|(_, own, aliases)| overlaps(own, name) || aliases.iter().any(|a| overlaps(a, name)));
     match (matches.next(), matches.next()) {
@@ -136,6 +144,12 @@ mod tests {
         assert_eq!(who("the"), None, "filler alone means no one");
         assert_eq!(who(" *** "), None);
         assert_eq!(member(&cast, Some(&player), "Gale"), None);
+        for stand_in in ["You", "user", "{{user}}", "The User", "PLAYER"] {
+            assert_eq!(who(stand_in), Some(Who::Player), "{stand_in}");
+            assert_eq!(resolve(&cast, None, stand_in), Some(Who::Player), "{stand_in}, with no player");
+        }
+        let named = self::cast(&[("Player", &[])]);
+        assert_eq!(resolve(&named, None, "player"), Some(Who::Member(0)), "a real name wins");
     }
 
     #[test]

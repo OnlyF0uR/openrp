@@ -266,12 +266,31 @@ fn check_status(mut response: Response<ureq::Body>) -> Result<Response<ureq::Bod
     let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(parse_retry_after);
     let text = response.body_mut().read_to_string().unwrap_or_default();
     let (code, message) = parse_error_body(&text);
+    let reason = status.canonical_reason().unwrap_or("request failed");
     Err(Error::Api {
         status: status.as_u16(),
         code,
-        message: message.unwrap_or_else(|| status.canonical_reason().unwrap_or("request failed").to_owned()),
+        message: message.unwrap_or_else(|| unparsed_error(reason, &text)),
         retry_after,
     })
+}
+
+/// Most characters of an error body that is not JSON shown with its status.
+const RAW_ERROR_CHARS: usize = 300;
+
+/// The message of an error whose body (`text`) has no envelope to read:
+/// the status's `reason`, then what the server said, if anything, cut to
+/// [`RAW_ERROR_CHARS`], so a refusal still says why.
+fn unparsed_error(reason: &str, text: &str) -> String {
+    let said: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if said.is_empty() {
+        return reason.to_owned();
+    }
+    let mut cut: String = said.chars().take(RAW_ERROR_CHARS).collect();
+    if cut.len() < said.len() {
+        cut.push('…');
+    }
+    format!("{reason}: {cut}")
 }
 
 /// A `Retry-After` header in seconds, capped at [`MAX_RETRY_AFTER`]. HTTP
@@ -301,7 +320,7 @@ pub(crate) fn parse_error_body(text: &str) -> (Option<String>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Model, parse_error_body, parse_retry_after};
+    use super::{Model, RAW_ERROR_CHARS, parse_error_body, parse_retry_after, unparsed_error};
     use crate::Usage;
 
     #[test]
@@ -388,6 +407,11 @@ mod tests {
         let google = r#"[{"error":{"code":404,"message":"models/x is not found","status":"NOT_FOUND"}}]"#;
         assert_eq!(parse_error_body(google), (Some("NOT_FOUND".into()), Some("models/x is not found".into())));
         assert_eq!(parse_error_body("[]"), (None, None));
+        // A body with no envelope still says why, cut short.
+        assert_eq!(unparsed_error("Bad Request", " \n"), "Bad Request");
+        assert_eq!(unparsed_error("Bad Request", "Invalid\n  argument"), "Bad Request: Invalid argument");
+        let long = unparsed_error("Bad Request", &"é".repeat(400));
+        assert!(long.ends_with('…') && long.chars().count() == "Bad Request: ".len() + RAW_ERROR_CHARS + 1);
     }
 
     #[test]

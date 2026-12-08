@@ -8,8 +8,8 @@ use openrp_core::{CastMember, Player, Role};
 
 use super::names::{self, Who};
 use super::partner::{draw_intro, intro_height};
-use super::tools::Part;
-use super::{Chat, Entry, Load, PRIMARY_KEY, ReasoningView, SelPos, model_name, turns, usage_caption};
+use super::tools::{self, Part};
+use super::{Chat, Entry, Load, PRIMARY_KEY, ReasoningView, SelPos, Voice, model_name, turns, usage_caption};
 use crate::app::Action;
 use crate::doc::{Doc, INK_MUTED, INK_TEXT};
 use crate::form::FIELD_PAD;
@@ -112,16 +112,10 @@ impl Entry {
     }
 
     /// Rebuilds stale documents and returns the entry's height at `width`;
-    /// `story` when it is told through characters (`partner`, in a chat).
-    fn measure(
-        &mut self,
-        p: &Painter,
-        width: f32,
-        live: bool,
-        (story, partner): (bool, Option<&str>),
-        view: ReasoningView,
-    ) -> f32 {
-        self.refresh_display(live, story, partner);
+    /// `voice`: how the conversation is told (see [`Voice`]).
+    fn measure(&mut self, p: &Painter, width: f32, live: bool, voice: Voice<'_>, view: ReasoningView) -> f32 {
+        let (story, _, _) = voice;
+        self.refresh_display(live, voice);
         let boxed = self.boxed();
         let summary = self.message.compaction && !boxed;
         let said = self.said(story);
@@ -252,6 +246,8 @@ impl Chat {
         let story = conversation.roleplay();
         let partner = conversation.chat_partner().map(|m| m.name.clone());
         let partner = partner.as_deref();
+        let (cast, player) = (&conversation.cast, conversation.player.as_ref());
+        let user = |name: &str| tools::plays_user(cast, player, name);
         let intro_h = intro.as_ref().map_or(0.0, |intro| intro_height(p, width, intro));
         let started = conversation.stream.as_ref().map(|s| s.started);
         // Under the messages: a retry in progress, or the Continue button.
@@ -330,7 +326,7 @@ impl Chat {
                 p,
                 width,
                 live,
-                (story, partner),
+                (story, partner, &user),
                 reasoning_view,
             ) + MESSAGE_GAP;
         }
@@ -405,7 +401,7 @@ impl Chat {
             let editing = edit_height(entry.id);
             let anchor = anchors[index].clone();
             let height =
-                entry_height(entry, editing, anchor.is_some(), p, width, live, (story, partner), reasoning_view);
+                entry_height(entry, editing, anchor.is_some(), p, width, live, (story, partner, &user), reasoning_view);
             let area = Rect::new(x, y, width, height);
             y += height + MESSAGE_GAP;
             if entry.message.role == Role::User || index == 0 {
@@ -980,7 +976,7 @@ fn entry_height(
     p: &Painter,
     width: f32,
     live: bool,
-    voice: (bool, Option<&str>),
+    voice: Voice<'_>,
     view: ReasoningView,
 ) -> f32 {
     if let Some(height) = edit_h {

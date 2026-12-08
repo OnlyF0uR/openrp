@@ -119,6 +119,13 @@ cargo clippy --workspace --all-targets
   rounds). `create_character` also adds someone who matters but is not acting yet. When the
   place or ambiance changes (you walk into a house, night falls), `speak` sets the new scene,
   and members who stay behind or walk off go in its `leave`.
+- **Your character is yours**: the model plays everyone else and never writes for you. The rule
+  stands in the prompt beside your character, in the tool's schema, and as the last line of
+  every story state, where models weigh it most. A `speak` call that writes for your character
+  anyway (by name, a former name, part of it, or "You"/"User") is cut where it starts: what
+  follows answers something you never said or did. The cut is what is saved, shown (even while
+  it streams) and read back, so the model never sees itself having done it. A call cut to
+  nothing shows nothing, and the model is asked again.
 - **Names that hold**: models are loose with names, so a name finds its character ignoring
   case and punctuation, by a name they had before, or by part of their name when only one
   character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Renaming a
@@ -130,7 +137,9 @@ cargo clippy --workspace --all-targets
   character and the whole cast, described, with their example dialogue, and the lore marked
   Always), so providers cache it with the history after it. What changes every turn (the
   scene, who is in it and who is elsewhere, the lore the latest turns mention, the memories and
-  your direction) is sent after your latest message as the story state, and never saved.
+  your direction, then one line on what to do now) is sent after your latest message as the
+  story state, and never saved. A reply's calls go back together, then their results, as the
+  model made them (Gemini refuses a step split by its results).
 - **Arrow keys**: with nothing typed, ← and → swipe the last reply (or the greeting, before you
   write); → past the last one asks for a new one.
 - **Edit, Regenerate, swipes, Delete**: hovering a turn (your message and everything that
@@ -249,7 +258,8 @@ cargo clippy --workspace --all-targets
   Cloudflare lists no models, their names are typed in the model menu. Google's Gemini API
   (`https://generativelanguage.googleapis.com/v1beta/openai`, with a Gemini API key) speaks Chat
   Completions: its errors show in Google's own words, and the thought signatures its models attach
-  to tool calls go back with them, as they require. When the model you used last is not offered,
+  to tool calls go back with them, as they require. Google numbers every call of a reply 0, so a
+  new call id starts a new call. When the model you used last is not offered,
   the app picks one that can chat (not a speech, image or embedding model), stable before preview.
   For stories the model must support tool calls; chats need none.
 - **The window remembers** its size and whether it was maximized.
@@ -257,7 +267,11 @@ cargo clippy --workspace --all-targets
   in steps of 10%; kept for the next start.
 - **Problems are shown, not lost**: a story that could not be saved or read, or a model list
   that failed to load (retried by itself), shows as a notice under the header, with the data
-  folder a click away. Everything is also logged to `~/.openrp/desktop.log`. A crash writes
+  folder a click away. Everything is also logged to `~/.openrp/desktop.log` (started anew past
+  1 MiB, the previous kept as `desktop.log.old`): each start, and each failed reply with its
+  model, the error and the shape of what was sent (who wrote each item, which tools were called
+  and whether they were signed), never the story's words or the key. An error with a body the
+  app cannot read shows the start of it. A crash writes
   `~/.openrp/desktop-crash.log` and says so; if the window cannot open, a dialog says why. A
   lost GPU (a driver update or reset) is set up again. Only one copy of the app runs at a time.
 

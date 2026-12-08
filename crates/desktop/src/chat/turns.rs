@@ -159,7 +159,7 @@ impl Chat {
         let turn = turn(&conversation.entries, index);
         let mut slots = Vec::new();
         for entry in conversation.entries[turn].iter_mut().filter(|e| editable(e)) {
-            entry.refresh_display(false, story, partner.as_deref());
+            entry.refresh_display(false, (story, partner.as_deref(), &|_| false));
             if entry.parts.is_empty() {
                 if !entry.display.is_empty() {
                     slots.push(Slot { entry: entry.id, character: None, text: entry.display.clone() });
@@ -529,7 +529,7 @@ mod tests {
             matches!(&actions[..], [Action::SaveSession(s)] if s.messages[0].swipes.len() == 1 && s.messages.len() == 2)
         );
         let entry = conversation.entries.last_mut().unwrap();
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, crate::chat::STORY);
         assert!(entry.display.ends_with("**Rue**: Hi."), "{}", entry.display);
 
         // And forward again; out of range does nothing.
@@ -578,7 +578,7 @@ mod tests {
         chat.save_turn_edit(&mut actions);
         let prompt = chat.current().entries[0].message.clone();
         let entry = &mut chat.current().entries[1];
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, crate::chat::STORY);
         assert_eq!(
             entry.display,
             "*The woods.*\n\n*Rue joins the story*\n\n*Thresh joins the story*\n\n**Rue**: Hi. Changed.\n\n**Thresh**: *nods*",
@@ -601,7 +601,7 @@ mod tests {
         chat.turn_edit().unwrap().fields = Fields::multiline(&["Bye.".to_owned(), String::new()]);
         chat.save_turn_edit(&mut actions);
         let entry = &mut chat.current().entries[1];
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, crate::chat::STORY);
         assert!(entry.display.ends_with("**Rue**: Bye.") && !entry.display.contains("**Thresh**"), "{}", entry.display);
         chat.edit_turn(1);
         chat.turn_edit().unwrap().fields = Fields::multiline(&[String::new()]);

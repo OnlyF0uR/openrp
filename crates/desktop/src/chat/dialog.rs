@@ -1443,7 +1443,9 @@ mod tests {
         let current = chat.current();
         assert_eq!((current.note.as_str(), current.direction), ("Slow burn.", wild));
         let id = chat.current().id;
-        assert!(chat.state(id).unwrap().ends_with("Slow burn."), "the note comes last");
+        let state = chat.state(id).unwrap();
+        let (note, _) = state.rsplit_once("\n\n").unwrap();
+        assert!(note.ends_with("Slow burn."), "the note comes last, before what to do now: {state}");
         assert!(
             matches!(actions.last(), Some(Action::SaveSession(s)) if s.note == "Slow burn." && s.direction == wild && s.memories.is_empty())
         );

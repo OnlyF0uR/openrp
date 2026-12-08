@@ -166,6 +166,13 @@ const LORE_TURNS: usize = 2;
 const LORE_BUDGET: usize = 8_000;
 /// Opens the story state sent with the latest message.
 const STATE: &str = "[Story state, kept by the app: not part of the user's message]";
+/// Ends the story state, last, where models weigh it most: what to do now.
+/// `{user}` is the user's character.
+const STORY_TURN: &str = "Now answer the user's latest message with a speak call, as the characters you play only. Never \
+    write what {user} says, does or decides: stop where {user} can respond.";
+/// Follows the user's character in a story's prompt; `{user}` is their name.
+const PLAYED_BY_USER: &str = "{user} is played by the user alone: never write what {user} says, does, thinks or decides, \
+    not even inside another character's action. Never put {user} in speak's messages.";
 /// Opens the memories section of the story state.
 const MEMORIES: &str = "Facts from earlier in the story. When a later turn contradicts one, the turn wins.";
 /// Opens the direction section of the story state.
@@ -253,10 +260,11 @@ pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>
     if let Some(player) = player {
         let _ = write!(
             prompt,
-            "\n\n# The user's character: {}\n\n{}{}",
+            "\n\n# The user's character: {}\n\n{}{}\n\n{}",
             player.name,
             formerly(&player.aliases),
-            macros(&player.description, None, user)
+            macros(&player.description, None, user),
+            PLAYED_BY_USER.replace("{user}", user)
         );
     }
     if !cast.is_empty() {
@@ -341,8 +349,10 @@ pub(super) fn lore_start(entries: &[Entry]) -> usize {
 /// What a story is like right now, sent after the latest message: the
 /// `scene`, who of the `cast` is in it and who is elsewhere, the `lore` the
 /// latest turns call for, the `memories`, and the user's `direction` and
-/// `note`, which weigh most there, at the end.
+/// `note`, which weigh most there, near the end; then, last, one line on
+/// what to do now that leaves the `player` (their name) to the user.
 pub(super) fn story_state(
+    player: Option<&str>,
     cast: &[CastMember],
     lore: &[String],
     memories: &[String],
@@ -376,6 +386,7 @@ pub(super) fn story_state(
         }
     }
     let _ = write!(state, "{}", direction_section((direction, note), false));
+    let _ = write!(state, "\n\n{}", STORY_TURN.replace("{user}", player.unwrap_or("the user's character")));
     state
 }
 
@@ -619,7 +630,8 @@ pub(super) struct Review {
 
 /// Converts saved messages into API input, starting at the latest summary
 /// and the turns it kept word for word. A reply's tool calls follow its
-/// text, each with its result.
+/// text, then their results: together, as the model made them, so a
+/// provider reads them as one step (Gemini refuses a step split in two).
 #[must_use]
 pub fn input_items(history: &[StoredMessage]) -> Vec<InputItem> {
     let (summary, kept, after) = match history.iter().rposition(is_summary) {
@@ -646,12 +658,40 @@ pub fn input_items(history: &[StoredMessage]) -> Vec<InputItem> {
         } else if !message.content.is_empty() {
             items.push(InputItem::text(message.role, message.content.clone()));
         }
-        for result in &message.tool_calls {
-            items.push(InputItem::ToolCall(result.call.clone()));
-            items.push(InputItem::ToolOutput { call_id: result.call.call_id.clone(), output: result.output.clone() });
-        }
+        items.extend(message.tool_calls.iter().map(|r| InputItem::ToolCall(r.call.clone())));
+        items.extend(
+            message
+                .tool_calls
+                .iter()
+                .map(|r| InputItem::ToolOutput { call_id: r.call.call_id.clone(), output: r.output.clone() }),
+        );
     }
     items
+}
+
+/// Most of a request's latest items [`request_shape`] names.
+const SHAPE_ITEMS: usize = 16;
+
+/// A request's input as the log records it when the request fails: the
+/// kind of each of its latest items (who wrote it, which tool was called
+/// and whether it carries the provider's signature), never what they say.
+#[must_use]
+pub fn request_shape(items: &[InputItem]) -> String {
+    let skipped = items.len().saturating_sub(SHAPE_ITEMS);
+    let mut shape: Vec<String> = items[skipped..]
+        .iter()
+        .map(|item| match item {
+            InputItem::Message { role: Role::User, .. } => "user".to_owned(),
+            InputItem::Message { .. } => "assistant".to_owned(),
+            InputItem::ToolCall(call) if call.extra.is_empty() => format!("call {}", call.name),
+            InputItem::ToolCall(call) => format!("call {} (signed)", call.name),
+            InputItem::ToolOutput { .. } => "result".to_owned(),
+        })
+        .collect();
+    if skipped > 0 {
+        shape.insert(0, format!("{skipped} earlier"));
+    }
+    shape.join(", ")
 }
 
 /// Where a memory review starts reading: the first entry after the first
@@ -1182,7 +1222,7 @@ impl Chat {
                     for creating in [true, false] {
                         for result in calls.iter_mut().filter(|r| (r.call.name == tools::CREATE_CHARACTER) == creating)
                         {
-                            result.output = tools::run(&result.call, cast, scene, memories, player.as_ref());
+                            result.output = tools::run(&mut result.call, cast, scene, memories, player.as_ref());
                         }
                     }
                     // Kept so deleting or regenerating the reply can undo it.
@@ -1430,7 +1470,7 @@ mod tests {
         let cast = [member("Katniss", "A hunter.", true), member("Rue", " ", true), member("Peeta", "A baker.", false)];
         let full = story_prompt(Some(("Panem", "", &[])), Some(&gale), &cast);
         assert!(full.contains(
-            "# The user's character: Gale\n\n(Formerly called Hunter; they are the same person.)\n\nA hunter."
+            "# The user's character: Gale\n\n(Formerly called Hunter; they are the same person.)\n\nA hunter.\n\nGale is played by the user alone"
         ));
         assert!(full.contains(&format!(
             "# Cast\n\n{CAST}\n\n## Katniss\n\nA hunter.\n\n## Rue\n\n{UNDESCRIBED}\n\n## Peeta\n\nA baker."
@@ -1471,7 +1511,7 @@ mod tests {
             lore_in_play(&world_lore, std::slice::from_ref(&mira), "Gale: Two ALES at the lantern, please.", "Gale");
         assert_eq!(found, ["The Lantern is Gale's inn.", "Mira brews her own ale."]);
         assert!(lore_in_play(&world_lore, &[], "Nothing here.", "Gale").is_empty());
-        let state = story_state(&[], &found, &[], "", (Direction::default(), ""));
+        let state = story_state(None, &[], &found, &[], "", (Direction::default(), ""));
         assert!(state.contains(&format!("# Lore\n\n{LORE}\n\nThe Lantern is Gale's inn.")));
 
         // A story opened by a greeting starts with the user, for providers that need it.
@@ -1482,17 +1522,39 @@ mod tests {
     }
 
     #[test]
+    fn a_replys_calls_go_together_then_their_results() {
+        let made = |id: &str, name: &str, extra: &str| ToolResult {
+            call: ToolCall { call_id: id.into(), name: name.into(), arguments: "{}".into(), extra: extra.into() },
+            output: format!("{id} done"),
+        };
+        let mut reply = StoredMessage::new(Role::Assistant, String::new());
+        reply.tool_calls = vec![made("a", "speak", "{}"), made("b", "remember", "")];
+        let items = input_items(&[StoredMessage::new(Role::User, "Hi.".into()), reply]);
+        let ids: Vec<&str> = items
+            .iter()
+            .filter_map(|item| match item {
+                InputItem::ToolCall(call) => Some(call.call_id.as_str()),
+                InputItem::ToolOutput { call_id, .. } => Some(call_id.as_str()),
+                InputItem::Message { .. } => None,
+            })
+            .collect();
+        assert_eq!(ids, ["a", "b", "a", "b"], "Gemini refuses a step split by its results");
+        assert_eq!(request_shape(&items), "user, call speak (signed), call remember, result, result");
+        let long = vec![InputItem::text(Role::User, "x"); SHAPE_ITEMS + 3];
+        assert!(request_shape(&long).starts_with("3 earlier, user"));
+    }
+
+    #[test]
     fn the_story_state_rides_on_the_latest_message() {
         let member = |name: &str, present: bool| CastMember { name: name.into(), present, ..CastMember::default() };
-        let nobody = story_state(&[member("Peeta", false)], &[], &[], "", (Direction::default(), ""));
+        let nobody = story_state(None, &[member("Peeta", false)], &[], &[], "", (Direction::default(), ""));
         assert!(
-            nobody.starts_with(STATE)
-                && nobody.contains(NOBODY_HERE)
-                && nobody.ends_with(&format!("{ELSEWHERE} Peeta"))
+            nobody.starts_with(STATE) && nobody.contains(NOBODY_HERE) && nobody.contains(&format!("{ELSEWHERE} Peeta"))
         );
         assert!(nobody.contains("Not set yet"), "the model is asked to set the scene");
         let memories = ["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
         let full = story_state(
+            Some("Gale"),
             &[member("Katniss", true), member("Rue", true)],
             &[],
             &memories,
@@ -1502,15 +1564,20 @@ mod tests {
         let expected = format!(
             "# The scene\n\nThe woods.\n\n# In the scene\n\nKatniss, Rue\n\n# Memories\n\n{MEMORIES}\n\n- Peeta saved Katniss.\n- Rue is hurt.\n\n# Direction\n\n{DIRECTION}\n\nKeep it short."
         );
-        assert!(full.ends_with(&expected), "the direction last, where it weighs most: {full}");
+        let turn = STORY_TURN.replace("{user}", "Gale");
+        assert!(full.ends_with(&format!("{expected}\n\n{turn}")), "the direction, then what to do now, last: {full}");
+        assert!(
+            turn.contains("Never write what Gale says")
+                && nobody.ends_with("stop where the user's character can respond.")
+        );
         // Creativity and length come before the note; at their defaults they say nothing.
         let wild = Direction { creativity: Creativity::Wild, length: Length::Short };
-        let directed = story_state(&[], &[], &[], "", (wild, "Slow burn."));
+        let directed = story_state(None, &[], &[], &[], "", (wild, "Slow burn."));
         let direction = directed.split("# Direction").nth(1).expect("a direction section");
         let (bold, short, note) =
             (direction.find("Go wild"), direction.find("Keep replies short"), direction.find("Slow burn."));
         assert!(bold < short && short < note && bold.is_some(), "{direction}");
-        assert!(!story_state(&[], &[], &[], "", (Direction::default(), " ")).contains("# Direction"));
+        assert!(!story_state(None, &[], &[], &[], "", (Direction::default(), " ")).contains("# Direction"));
         assert_eq!((temperature(Creativity::Balanced), temperature(Creativity::Grounded)), (None, Some(0.6)));
 
         // After the prompt, or after the result of the last call.

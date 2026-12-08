@@ -49,7 +49,9 @@ pub fn init() {
         }
     });
     if spawned.is_ok() {
-        let _ = LINES.set(lines);
+        let _ = LINES.set(lines.clone());
+        // The log always exists, and shows which version wrote what follows.
+        let _ = lines.send(format!("{} OpenRP {} started", unix_now(), env!("CARGO_PKG_VERSION")));
     }
     install_panic_hook();
 }

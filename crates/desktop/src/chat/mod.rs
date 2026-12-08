@@ -54,7 +54,7 @@ use composer::Command;
 pub use dialog::GenerateJob;
 use notice::Notice;
 use stream::{ActiveStream, Retry, Review};
-pub use stream::{ReviewJob, SendJob};
+pub use stream::{ReviewJob, SendJob, request_shape};
 pub use tools::{generator_tool, review_tool, tool_definitions};
 
 /// Model used until the user picks one.
@@ -289,6 +289,15 @@ struct StreamingCall {
     arguments: String,
 }
 
+/// How a conversation's replies are told: whether through characters
+/// (`roleplay`), the chat partner whose bubbles they are, and whether a
+/// name means the user's character (`tools::plays_user`).
+pub(super) type Voice<'a> = (bool, Option<&'a str>, &'a dyn Fn(&str) -> bool);
+
+/// A [`Voice`] for a story, with no one the user plays; for tests.
+#[cfg(test)]
+pub(super) const STORY: Voice<'static> = (true, None, &|_| false);
+
 impl Entry {
     fn new(id: u64, message: StoredMessage) -> Self {
         Self {
@@ -311,8 +320,9 @@ impl Entry {
     /// `live` while the reply streams (its calls are still previews). In a
     /// `story`, a reply edited into plain text by earlier versions is read
     /// back into bubbles; in a chat with `partner`, every reply is their
-    /// bubble.
-    fn refresh_display(&mut self, live: bool, story: bool, partner: Option<&str>) {
+    /// bubble. A live story reply stops at the first message by someone
+    /// the `user` plays (see [`tools::plays_user`]), as it will be cut.
+    fn refresh_display(&mut self, live: bool, (story, partner, user): Voice<'_>) {
         let calls: usize = if live {
             self.streaming_calls.iter().map(|c| c.arguments.len() + 1).sum()
         } else {
@@ -332,7 +342,7 @@ impl Entry {
                 vec![tools::Part::Said { character: partner.to_owned(), text: said }]
             }
         } else if live {
-            tools::parts(self.streaming_calls.iter().map(|c| (c.name.as_str(), c.arguments.as_str())))
+            tools::parts(self.streaming_calls.iter().map(|c| (c.name.as_str(), c.arguments.as_str())), user)
         } else if !self.message.tool_calls.is_empty() {
             tools::reply_parts(&self.message)
         } else if story && self.message.role == Role::Assistant && !self.message.failed && !self.message.compaction {
@@ -2434,10 +2444,12 @@ mod tests {
         actions
     }
 
-    /// A story reply saying `text`: a speak call by the user's character,
-    /// so no one needs casting (the result only warns).
+    /// A story reply saying `text`: a speak call by Rue, introduced in it
+    /// (once she is cast, that changes nothing).
     fn said(text: &str) -> ToolCall {
-        let arguments = serde_json::json!({ "messages": [{ "character": "Gale", "text": text }] }).to_string();
+        let rue = serde_json::json!({ "name": "Rue", "description": "A girl." });
+        let arguments =
+            serde_json::json!({ "introduce": [rue], "messages": [{ "character": "Rue", "text": text }] }).to_string();
         ToolCall { call_id: format!("said-{text}"), name: tools::SPEAK.into(), arguments, extra: String::new() }
     }
 
@@ -2681,7 +2693,7 @@ mod tests {
             assert_eq!(due.is_some(), turn == 8, "turn {turn}");
         }
         let review = due.expect("a review after eight prompts");
-        assert!(review.transcript.starts_with("Gale: turn 1") && review.transcript.ends_with("Gale: Go on."));
+        assert!(review.transcript.starts_with("Gale: turn 1") && review.transcript.ends_with("Rue: Go on."));
         let (id, memory) = (chat.current().id, r#"{"memories":["Gale trusts Peeta."]}"#);
         let remember = |arguments: &str| ToolCall {
             call_id: "m".into(),
@@ -2736,7 +2748,7 @@ mod tests {
         let mut chat = new_chat();
         chat.current().cast.push(CastMember {
             id: "k".into(),
-            name: "Katniss".into(),
+            name: "Rue".into(),
             description: "A hunter.".into(),
             present: true,
             ..CastMember::default()
@@ -2847,7 +2859,7 @@ mod tests {
         let partial = r#"{"lines":[{"character":"Katniss","text":"Who's th"#;
         chat.stream_event(job.conversation, job.stream, StreamEvent::ToolCallDelta { index: 1, delta: partial.into() });
         let entry = chat.current().entries.last_mut().unwrap();
-        entry.refresh_display(true, true, None);
+        entry.refresh_display(true, STORY);
         assert_eq!(entry.display, "**Katniss**: Who's th", "no narration");
         let asked = ToolCall {
             call_id: "c0".into(),
@@ -2886,7 +2898,7 @@ mod tests {
             start_over(&mut chat, &next, Completion { tool_calls: vec![spoken], ..Completion::default() }).is_none()
         );
         let entry = chat.current().entries.last_mut().unwrap();
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, STORY);
         assert_eq!(entry.display, "**Cato**: *grins* Found you.\n\n**Katniss**: Run!");
         assert_eq!(entry.message.tool_calls[0].output, "Spoken.");
         let follow = start(&mut chat, "I run.");
@@ -2907,7 +2919,7 @@ mod tests {
         );
         chat.stop(&mut Vec::new());
         let entry = chat.current().entries.last_mut().unwrap();
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, STORY);
         assert_eq!(entry.display, "**Cato**: Wait", "speech being written when the user stops stays");
         assert!(entry.message.tool_calls[0].output.starts_with("Not run") && entry.message.content.is_empty());
         assert_eq!(
@@ -2994,7 +3006,7 @@ mod tests {
             chat.current().cast.iter().any(|m| m.name == "Rex" && m.description == "A clone captain." && m.present)
         );
         let entry = chat.current().entries.last_mut().unwrap();
-        entry.refresh_display(false, true, None);
+        entry.refresh_display(false, STORY);
         assert_eq!(entry.display, "*Rex joins the story*\n\n**Rex**: General.");
 
         // Someone acting without being introduced is not cast half-made: the

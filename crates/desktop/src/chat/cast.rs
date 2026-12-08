@@ -188,6 +188,7 @@ impl Chat {
             return Some(super::stream::chat_state(&partner.name, &lore, &conversation.memories, direction));
         }
         Some(super::stream::story_state(
+            conversation.player.as_ref().map(|p| p.name.as_str()),
             &conversation.cast,
             &lore,
             &conversation.memories,
@@ -739,7 +740,7 @@ mod tests {
         chat.greet(&mut actions);
         let said = |chat: &mut Chat| {
             let entry = chat.current().entries.first_mut().unwrap();
-            entry.refresh_display(false, true, None);
+            entry.refresh_display(false, crate::chat::STORY);
             entry.display.clone()
         };
         assert_eq!(said(&mut chat), "**Mira**: Hi, Gale.");
@@ -863,7 +864,7 @@ mod tests {
         assert_eq!(chat.current().greetings(), Some((0, 2)));
         let entry = &mut chat.current().entries[0];
         assert!(entry.message.tool_calls.is_empty() && entry.message.content == "Hi, Gale.");
-        entry.refresh_display(false, true, Some("Mira"));
+        entry.refresh_display(false, (true, Some("Mira"), &|_| false));
         assert_eq!(entry.display, "**Mira**: Hi, Gale.", "her bubble");
         assert!(matches!(actions.last(), Some(Action::SaveSession(s)) if s.mode == Mode::Chat && s.cast.len() == 1));
 

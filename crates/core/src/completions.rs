@@ -36,15 +36,16 @@ pub(crate) fn stream(
     Ok(false)
 }
 
-/// What Google's models are sent with a call that came without a thought
-/// signature (one the app wrote, or one cut short): its documented value
-/// for skipping the check, which would otherwise refuse the call with a 400.
+/// What Google's models are sent with a step's first call when it came
+/// without a thought signature (one the app wrote, or one cut short): its
+/// documented value for skipping the check, which would otherwise refuse the
+/// call with a 400. Later calls of a step carry none, as Google sends them.
 const NO_SIGNATURE: &str = "skip_thought_signature_validator";
 
 /// The Chat Completions body for `request`: instructions become the system
 /// message, and a reply's calls join its assistant message, each with what
-/// the provider attached to it (`extra_content`). For `google`, a call
-/// without it gets [`NO_SIGNATURE`].
+/// the provider attached to it (`extra_content`). For `google`, a step's
+/// first call without it gets [`NO_SIGNATURE`].
 fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
     let mut messages: Vec<Value> =
         request.instructions.map(|text| json!({ "role": "system", "content": text })).into_iter().collect();
@@ -53,9 +54,12 @@ fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
             InputItem::Message { role, text } => messages.push(json!({ "role": role, "content": text })),
             InputItem::ToolCall(made) => {
                 let mut call = json!({ "id": made.call_id, "type": "function", "function": { "name": made.name, "arguments": made.arguments } });
+                let first = !messages.last().is_some_and(|m| m["role"] == "assistant" && m["tool_calls"].is_array());
                 match serde_json::from_str::<Value>(&made.extra) {
                     Ok(extra) if extra.is_object() => call["extra_content"] = extra,
-                    _ if google => call["extra_content"] = json!({ "google": { "thought_signature": NO_SIGNATURE } }),
+                    _ if google && first => {
+                        call["extra_content"] = json!({ "google": { "thought_signature": NO_SIGNATURE } });
+                    }
                     _ => {}
                 }
                 match messages.last_mut() {
@@ -151,14 +155,18 @@ impl Chunks {
         for (position, call) in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten().enumerate() {
             let index = call.get("index").and_then(Value::as_u64).unwrap_or(position as u64);
             let field = |path: &str| call.pointer(path).and_then(Value::as_str).unwrap_or_default();
-            let slot = match self.calls.iter().position(|(i, _)| *i == index) {
-                Some(slot) => slot,
-                None if self.calls.len() < MAX_CALLS => {
+            // Google numbers every call of a reply 0: a new id is a new call.
+            let id = field("/id");
+            let same = |made: &ToolCall| id.is_empty() || made.call_id.is_empty() || made.call_id == id;
+            let slot = match self.calls.iter().rposition(|(i, _)| *i == index) {
+                Some(slot) if same(&self.calls[slot].1) => slot,
+                _ if self.calls.len() < MAX_CALLS => {
                     self.calls.push((index, ToolCall::default()));
-                    on_event(StreamEvent::ToolCallStarted { index, name: field("/function/name").to_owned() });
+                    let name = field("/function/name").to_owned();
+                    on_event(StreamEvent::ToolCallStarted { index: (self.calls.len() - 1) as u64, name });
                     self.calls.len() - 1
                 }
-                None => continue,
+                _ => continue,
             };
             let made = &mut self.calls[slot].1;
             // The id and name come once, usually in the first chunk; some servers repeat them.
@@ -175,7 +183,7 @@ impl Chunks {
             let arguments = field("/function/arguments");
             if !arguments.is_empty() {
                 made.arguments.push_str(arguments);
-                on_event(StreamEvent::ToolCallDelta { index, delta: arguments.to_owned() });
+                on_event(StreamEvent::ToolCallDelta { index: slot as u64, delta: arguments.to_owned() });
             }
         }
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
@@ -216,10 +224,12 @@ impl Chunks {
         let tool_calls = std::mem::take(&mut self.calls)
             .into_iter()
             .filter(|(_, call)| !call.name.is_empty())
-            .map(|(index, mut call)| {
-                // A result must name its call; servers that send no id get one.
+            .enumerate()
+            .map(|(index, (_, mut call))| {
+                // A result must name its call; servers that send no id get
+                // one, unique in the conversation so no result is misread.
                 if call.call_id.is_empty() {
-                    call.call_id = format!("call_{index}");
+                    call.call_id = format!("call_{index}_{}", crate::new_id());
                 }
                 call
             })
@@ -316,7 +326,7 @@ mod tests {
                 extra: String::new()
             }
         );
-        assert_eq!(done.tool_calls[1].call_id, "call_1", "a call without an id gets one");
+        assert!(done.tool_calls[1].call_id.starts_with("call_1_"), "a call without an id gets one");
     }
 
     #[test]
@@ -329,6 +339,7 @@ mod tests {
         let calls = chunks.completion().tool_calls;
         assert_eq!(calls[0].extra, r#"{"google":{"thought_signature":"SIG"}}"#);
         assert!(calls[1].extra.is_empty(), "only the first call of a step carries one");
+        assert_eq!(calls[1].name, "remember");
 
         let input: Vec<InputItem> = calls.into_iter().map(InputItem::ToolCall).collect();
         let request = ResponseRequest {
@@ -340,10 +351,42 @@ mod tests {
             tool_choice: None,
             temperature: None,
         };
-        let body = body(&request, true);
-        let sent = &body["messages"][0]["tool_calls"];
+        let sent = body(&request, true);
+        let sent = &sent["messages"][0]["tool_calls"];
         assert_eq!(sent[0]["extra_content"]["google"]["thought_signature"], "SIG", "sent back as received");
-        assert_eq!(sent[1]["extra_content"]["google"]["thought_signature"], NO_SIGNATURE, "none: told to skip");
+        assert!(sent[1].get("extra_content").is_none(), "a later call of the step: none, as Google sent it");
+
+        // A step whose first call has none (the app wrote it) is told to skip.
+        let bare = |id: &str| {
+            InputItem::ToolCall(ToolCall { call_id: id.into(), name: "speak".into(), ..ToolCall::default() })
+        };
+        let input =
+            [bare("a"), bare("b"), InputItem::ToolOutput { call_id: "a".into(), output: String::new() }, bare("c")];
+        let steps = body(&ResponseRequest { input: &input, ..request }, true);
+        let skips = |m: usize, c: usize| {
+            steps["messages"][m]["tool_calls"][c]
+                .pointer("/extra_content/google/thought_signature")
+                .and_then(Value::as_str)
+                == Some(NO_SIGNATURE)
+        };
+        assert!(skips(0, 0) && !skips(0, 1) && skips(2, 0), "{steps}");
+    }
+
+    #[test]
+    fn calls_sharing_an_index_stay_apart() {
+        // Google numbers each call of a reply 0, telling them apart by id.
+        let mut chunks = Chunks::default();
+        let mut events = Vec::new();
+        for (id, name, arguments) in [("a", "remember", "{\"m\""), ("", "", ":1}"), ("b", "speak", "{}")] {
+            let call = json!({ "index": 0, "id": id, "function": { "name": name, "arguments": arguments } });
+            let data = json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }).to_string();
+            chunks.data(&data, &mut |e| events.push(e)).unwrap();
+        }
+        let calls = chunks.completion().tool_calls;
+        assert_eq!(calls.len(), 2);
+        assert_eq!((calls[0].name.as_str(), calls[0].arguments.as_str()), ("remember", r#"{"m":1}"#));
+        assert_eq!((calls[1].name.as_str(), calls[1].call_id.as_str()), ("speak", "b"));
+        assert_eq!(events[3], StreamEvent::ToolCallStarted { index: 1, name: "speak".into() }, "{events:?}");
     }
 
     #[test]

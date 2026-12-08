@@ -10,6 +10,8 @@
 //!   in `leave` move out. A non-empty `scene` (required, so the model weighs
 //!   it every turn) sets where the story is now and what it is like there.
 //!   Stories saved before `messages` call the field `lines`; both are read.
+//!   The user's character is never the model's to play: a call is cut where
+//!   it starts writing for them, in what is kept and shown (see [`run`]).
 //! * `create_character`: someone joins the story's cast (only the story's:
 //!   the character library is the user's) without acting yet, or a member
 //!   without a description gets one.
@@ -70,7 +72,7 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                 "properties": {
                     "plan": {
                         "type": "string",
-                        "description": "Private, never shown, written first: in a line or two, what each character in the scene wants right now and what they will do about it, and what this reply changes in the story."
+                        "description": "Private, never shown, written first: in a line or two, what each character you play in the scene wants right now and what they will do about it, and what this reply changes in the story. Never what the user's character does next: that is the user's to decide."
                     },
                     "scene": {
                         "type": "string",
@@ -90,11 +92,11 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                     },
                     "messages": {
                         "type": "array",
-                        "description": "What the characters say and do, in the order it happens.",
+                        "description": "What the characters you play say and do, in the order it happens, ending where the user's character can respond. Never a message for the user's character: the user writes their every word and action.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "character": { "type": "string", "description": "Their name in the cast, or as in introduce." },
+                                "character": { "type": "string", "description": "Their name in the cast, or as in introduce. Never the user's character." },
                                 "action": { "type": "string", "description": "What they do, e.g. \"lowers her bow, eyes on the treeline\". May be empty." },
                                 "text": { "type": "string", "description": "Exactly what they say, without quotation marks. A short action between words goes in *asterisks*, e.g. \"Stay back. *She steps closer.* I mean it.\" Empty when they only act." }
                             },
@@ -643,17 +645,43 @@ fn speakers(args: &Value) -> impl Iterator<Item = &str> {
     messages(args).filter_map(|l| l.get("character").and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// Whether `name` in a story with this `cast` means the user's character
+/// (`player`, or what models call them without a name: see `names.rs`).
+#[must_use]
+pub fn plays_user(cast: &[CastMember], player: Option<&Player>, name: &str) -> bool {
+    names::resolve(cast, player, name) == Some(Who::Player)
+}
+
+/// Cuts a `speak` call's messages where the first one for the user's
+/// character stands: they are the user's alone to write, and what follows
+/// answers something they never said or did. Returns whether it cut.
+fn cut_at_user(args: &mut Value, cast: &[CastMember], player: Option<&Player>) -> bool {
+    let key = if args.get("messages").is_some() { "messages" } else { "lines" };
+    let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let by_user =
+        |m: &Value| m.get("character").and_then(Value::as_str).is_some_and(|name| plays_user(cast, player, name));
+    let Some(at) = list.iter().position(by_user) else {
+        return false;
+    };
+    list.truncate(at);
+    true
+}
+
 /// Runs `call` in a story with this `cast` (which it may grow or change),
 /// `scene` (which it may set), `memories` (which it may add to) and
-/// `player` (the user's character) and returns what the model is told.
+/// `player` (the user's character) and returns what the model is told. A
+/// `speak` call that writes for the user's character is cut where it
+/// starts to (see [`cut_at_user`]), so that is never shown or read back.
 pub fn run(
-    call: &ToolCall,
+    call: &mut ToolCall,
     cast: &mut Vec<CastMember>,
     scene: &mut String,
     memories: &mut Vec<String>,
     player: Option<&Player>,
 ) -> String {
-    let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+    let Ok(mut args) = serde_json::from_str::<Value>(&call.arguments) else {
         return "Error: the arguments were not valid JSON. Nothing happened; call it again.".to_owned();
     };
     let field = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -670,9 +698,23 @@ pub fn run(
                 .map(|new| cast_in(cast, player, &field(new, "name"), &field(new, "description"), true))
                 .filter(|note| !note.ends_with("already in the cast."))
                 .collect();
+            // After the newcomers, who may share a name with the player's.
+            let cut = cut_at_user(&mut args, cast, player);
+            let them = player
+                .map_or_else(|| "the user's character".to_owned(), |p| format!("{}, the user's character", p.name));
+            if cut {
+                call.arguments = args.to_string();
+                if speakers(&args).next().is_none() {
+                    return format!(
+                        "Error: nothing was shown, as this speak call opened with a message for {them}. Only the user writes \
+                         what they say and do. Call speak again with only the characters you play, answering the user's \
+                         latest message."
+                    );
+                }
+            }
             // Whoever acts is in the scene; whoever is not cast and
             // described yet is not added half-finished, but reported.
-            let (mut arrived, mut missing, mut renamed, mut for_player) = (Vec::new(), Vec::new(), Vec::new(), false);
+            let (mut arrived, mut missing, mut renamed) = (Vec::new(), Vec::new(), Vec::new());
             let mut seen: Vec<&str> = Vec::new();
             for speaker in speakers(&args) {
                 if seen.iter().any(|s| names::same(s, speaker)) {
@@ -680,7 +722,7 @@ pub fn run(
                 }
                 seen.push(speaker);
                 match names::resolve(cast, player, speaker) {
-                    Some(Who::Player) => for_player = true,
+                    Some(Who::Player) => {}
                     Some(Who::Member(index)) if !cast[index].description.trim().is_empty() => {
                         let member = &mut cast[index];
                         renamed.extend(by_name(speaker, member));
@@ -713,8 +755,11 @@ pub fn run(
                 notes.push("Scene set.".to_owned());
             }
             notes.extend(renamed);
-            if for_player {
-                notes.push("Never speak or act for the user's character.".to_owned());
+            if cut {
+                notes.push(format!(
+                    "Cut where it began writing for {them}; that and what followed were dropped. Only the user writes what \
+                     they say and do: stop where they can respond."
+                ));
             }
             if !missing.is_empty() {
                 notes.push(format!(
@@ -833,11 +878,12 @@ pub enum Part {
 
 /// What a story reply's calls (name, arguments) say, in order: a new scene
 /// and a [`Part::Said`] per message (a character's messages in a row share
-/// one). Calls may still be streaming, as incomplete JSON. What
+/// one). Calls may still be streaming, as incomplete JSON: each stops at the
+/// first message by someone the `user` plays, as [`run`] will cut it. What
 /// the calls changed (arrivals, departures, memories) is shown by
 /// [`reply_parts`] once they ran.
 #[must_use]
-pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Part> {
+pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>, user: impl Fn(&str) -> bool) -> Vec<Part> {
     let mut parts = Vec::new();
     let text =
         |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
@@ -853,6 +899,9 @@ pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Part> {
         for message in messages(&args) {
             let (speaker, action, said) =
                 (plain(&text(message, "character")), plain(&text(message, "action")), text(message, "text"));
+            if user(&text(message, "character")) {
+                break;
+            }
             if speaker.is_empty() || (action.is_empty() && said.is_empty()) {
                 continue;
             }
@@ -876,7 +925,9 @@ pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<Part> {
 /// someone already gone, remembering a known fact) shows nothing.
 #[must_use]
 pub fn reply_parts(message: &StoredMessage) -> Vec<Part> {
-    let mut parts = parts(message.tool_calls.iter().map(|r| (r.call.name.as_str(), r.call.arguments.as_str())));
+    // Run, the calls were cut already; what earlier versions kept shows.
+    let calls = message.tool_calls.iter().map(|r| (r.call.name.as_str(), r.call.arguments.as_str()));
+    let mut parts = parts(calls, |_| false);
     let Some(change) = &message.change else {
         return parts;
     };
@@ -1257,7 +1308,7 @@ mod tests {
             { "character": "", "text": "nobody" },
             { "character": "Effie", "text": " " },
         ]});
-        let shown = parts([(SPEAK, args.to_string().as_str())].into_iter());
+        let shown = parts([(SPEAK, args.to_string().as_str())].into_iter(), |_| false);
         assert_eq!(
             shown,
             [
@@ -1270,10 +1321,10 @@ mod tests {
         assert_eq!(display(&shown[3..]), "**Haymitch**: *takes a long drink*");
         // Stories saved before `messages` still show.
         let old = json!({ "lines": [{ "character": "Peeta", "text": "Easy." }] }).to_string();
-        assert_eq!(parts([(SPEAK, old.as_str())].into_iter()), [said("Peeta", "Easy.")]);
+        assert_eq!(parts([(SPEAK, old.as_str())].into_iter(), |_| false), [said("Peeta", "Easy.")]);
         let created = json!({ "name": "Cato", "description": "A career." }).to_string();
         assert!(
-            parts([(CREATE_CHARACTER, created.as_str())].into_iter()).is_empty(),
+            parts([(CREATE_CHARACTER, created.as_str())].into_iter(), |_| false).is_empty(),
             "what calls change shows once they ran"
         );
     }
@@ -1306,14 +1357,45 @@ mod tests {
     }
 
     #[test]
+    fn the_users_character_is_never_written_for() {
+        let gale = Player { name: "Gale Hawthorne".into(), ..Player::default() };
+        let mut cast = vec![member("Katniss", true), member("Peeta", false)];
+        let (mut scene, mut memories) = (String::new(), Vec::new());
+        let lines = |who: &[&str]| {
+            let messages: Vec<Value> = who.iter().map(|w| json!({ "character": w, "text": "Hi." })).collect();
+            json!({ "scene": "The woods.", "introduce": [], "messages": messages })
+        };
+        // Cut where it starts: what follows answers what Gale never did.
+        let mut reply = call(SPEAK, &lines(&["Katniss", "Gale", "Peeta"]));
+        let told = run(&mut reply, &mut cast, &mut scene, &mut memories, Some(&gale));
+        assert!(told.starts_with("Spoken. Scene set. Cut where it began writing for Gale Hawthorne"), "{told}");
+        let shown = parts([(SPEAK, reply.arguments.as_str())].into_iter(), |_| false);
+        assert_eq!(shown, [Part::Scene("The woods.".into()), said("Katniss", "Hi.")], "kept and read back cut");
+        assert!(!cast[1].present, "Peeta never acted");
+
+        // Only the user's character: nothing to show, so it is asked again.
+        for who in ["gale", "You", "{{user}}"] {
+            let mut reply = call(SPEAK, &lines(&[who, "Katniss"]));
+            let told = run(&mut reply, &mut cast, &mut scene, &mut memories, Some(&gale));
+            assert!(told.starts_with("Error: nothing was shown") && told.contains("Gale Hawthorne"), "{told}");
+            assert!(!shows_speech(&reply), "{who}");
+        }
+
+        // While it streams, the preview stops there too.
+        let user = |name: &str| plays_user(&cast, Some(&gale), name);
+        let streaming = r#"{"messages":[{"character":"Katniss","text":"Run."},{"character":"Gale","text":"No"#;
+        assert_eq!(parts([(SPEAK, streaming)].into_iter(), user), [said("Katniss", "Run.")]);
+    }
+
+    #[test]
     fn remembering_adds_new_facts_once() {
         let (mut cast, mut scene, mut memories) = (Vec::new(), String::new(), vec!["Rue is hurt.".to_owned()]);
-        let facts = call(REMEMBER, &json!({ "memories": [" Katniss  promised\nPrim. ", "rue is hurt.", "", 7] }));
-        assert_eq!(run(&facts, &mut cast, &mut scene, &mut memories, None), "Remembered.");
+        let mut facts = call(REMEMBER, &json!({ "memories": [" Katniss  promised\nPrim. ", "rue is hurt.", "", 7] }));
+        assert_eq!(run(&mut facts, &mut cast, &mut scene, &mut memories, None), "Remembered.");
         assert_eq!(memories, ["Rue is hurt.", "Katniss promised Prim."]);
-        assert_eq!(run(&facts, &mut cast, &mut scene, &mut memories, None), "Nothing new to remember.");
-        let long = call(REMEMBER, &json!({ "memories": ["é".repeat(1000)] }));
-        run(&long, &mut cast, &mut scene, &mut memories, None);
+        assert_eq!(run(&mut facts, &mut cast, &mut scene, &mut memories, None), "Nothing new to remember.");
+        let mut long = call(REMEMBER, &json!({ "memories": ["é".repeat(1000)] }));
+        run(&mut long, &mut cast, &mut scene, &mut memories, None);
         assert_eq!(memories[2].chars().count(), MEMORY_LIMIT);
     }
 
@@ -1337,8 +1419,8 @@ mod tests {
             call(REMEMBER, &facts),
         ];
         let mut reply = StoredMessage::new(Role::Assistant, String::new());
-        for call in calls {
-            let output = run(&call, &mut cast, &mut scene, &mut memories, None);
+        for mut call in calls {
+            let output = run(&mut call, &mut cast, &mut scene, &mut memories, None);
             reply.tool_calls.push(ToolResult { call, output });
         }
         reply.change =
@@ -1386,7 +1468,7 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0], created, "other calls stay");
         assert_eq!((calls[1].call.call_id.as_str(), calls[1].output.as_str()), ("a", "Spoken. Spoken."));
-        let shown = parts(calls.iter().map(|r| (r.call.name.as_str(), r.call.arguments.as_str())));
+        let shown = parts(calls.iter().map(|r| (r.call.name.as_str(), r.call.arguments.as_str())), |_| false);
         assert_eq!(shown, [Part::Scene("The woods.".into()), said("Katniss", "Hello there."), said("Rue", "Hey.")]);
         // A reply read back from text gets a call.
         let mut none = Vec::new();
@@ -1400,22 +1482,22 @@ mod tests {
         let mut cast = vec![member("Captain Rex", true), member("Alice", false)];
         let (mut scene, mut memories) = (String::new(), Vec::new());
         let mut run =
-            |call: &ToolCall, cast: &mut Vec<CastMember>| run(call, cast, &mut scene, &mut memories, Some(&gale));
+            |call: &mut ToolCall, cast: &mut Vec<CastMember>| run(call, cast, &mut scene, &mut memories, Some(&gale));
 
         // A short name finds the character, and the model is told theirs.
-        let short = call(SPEAK, &json!({ "messages": [{ "character": "Rex", "text": "Sir." }] }));
-        let said = run(&short, &mut cast);
+        let mut short = call(SPEAK, &json!({ "messages": [{ "character": "Rex", "text": "Sir." }] }));
+        let said = run(&mut short, &mut cast);
         assert!(said.contains("Rex is Captain Rex in the cast") && !said.contains("Not in the cast"), "{said}");
         assert!(
             undescribed([&short].into_iter(), &cast, Some(&gale)).is_empty(),
             "no repair round for a known character"
         );
-        let again = run(&call(CREATE_CHARACTER, &json!({ "name": "rex", "description": "A clone." })), &mut cast);
+        let again = run(&mut call(CREATE_CHARACTER, &json!({ "name": "rex", "description": "A clone." })), &mut cast);
         assert!(again.contains("already in the cast, as Captain Rex") && cast.len() == 2, "{again}");
 
         // The model renames someone; the old name keeps meaning them.
         let renamed = run(
-            &call(
+            &mut call(
                 UPDATE_CHARACTER,
                 &json!({ "character": "Alice", "name": "Queen Alice", "description": "Crowned now." }),
             ),
@@ -1426,9 +1508,9 @@ mod tests {
             (cast[1].name.as_str(), cast[1].aliases.as_slice(), cast[1].description.as_str()),
             ("Queen Alice", ["Alice".to_owned()].as_slice(), "Crowned now.")
         );
-        let old_name =
+        let mut old_name =
             call(SPEAK, &json!({ "messages": [{ "character": "Alice", "text": "Hello." }], "leave": ["Captain Rex"] }));
-        let said = run(&old_name, &mut cast);
+        let said = run(&mut old_name, &mut cast);
         assert!(
             said.contains("Moved into the scene: Queen Alice.") && said.contains("Left the scene: Captain Rex."),
             "{said}"
@@ -1441,20 +1523,20 @@ mod tests {
 
         // Errors name the cast; the user's character is not the model's.
         assert!(
-            run(&call(UPDATE_CHARACTER, &json!({ "character": "Bob", "name": "Robert" })), &mut cast)
+            run(&mut call(UPDATE_CHARACTER, &json!({ "character": "Bob", "name": "Robert" })), &mut cast)
                 .contains("Captain Rex, Queen Alice")
         );
         assert!(
-            run(&call(UPDATE_CHARACTER, &json!({ "character": "Gale", "name": "G" })), &mut cast)
+            run(&mut call(UPDATE_CHARACTER, &json!({ "character": "Gale", "name": "G" })), &mut cast)
                 .contains("user's character")
         );
         assert!(
-            run(&call(UPDATE_CHARACTER, &json!({ "character": "Rex", "name": "Queen Alice" })), &mut cast)
+            run(&mut call(UPDATE_CHARACTER, &json!({ "character": "Rex", "name": "Queen Alice" })), &mut cast)
                 .starts_with("Error"),
             "taken"
         );
         assert!(
-            run(&call(UPDATE_CHARACTER, &json!({ "character": "Rex" })), &mut cast).starts_with("Error"),
+            run(&mut call(UPDATE_CHARACTER, &json!({ "character": "Rex" })), &mut cast).starts_with("Error"),
             "nothing to change"
         );
     }
@@ -1465,7 +1547,7 @@ mod tests {
         let mut cast = vec![member("Katniss", true), member("Haymitch", false)];
         let (mut scene, mut memories) = (String::new(), Vec::new());
         let created = run(
-            &call(CREATE_CHARACTER, &json!({ "name": "Cato", "description": "A career." })),
+            &mut call(CREATE_CHARACTER, &json!({ "name": "Cato", "description": "A career." })),
             &mut cast,
             &mut scene,
             &mut memories,
@@ -1475,7 +1557,7 @@ mod tests {
         assert!(cast.last().is_some_and(|m| m.name == "Cato" && m.present && !m.id.is_empty()));
         assert!(
             run(
-                &call(CREATE_CHARACTER, &json!({ "name": "cato", "description": "Again." })),
+                &mut call(CREATE_CHARACTER, &json!({ "name": "cato", "description": "Again." })),
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1485,7 +1567,7 @@ mod tests {
         );
         assert!(
             run(
-                &call(CREATE_CHARACTER, &json!({ "name": "Gale", "description": "Me." })),
+                &mut call(CREATE_CHARACTER, &json!({ "name": "Gale", "description": "Me." })),
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1495,7 +1577,7 @@ mod tests {
         );
         assert!(
             run(
-                &call(CREATE_CHARACTER, &json!({ "name": "Rue", "description": " " })),
+                &mut call(CREATE_CHARACTER, &json!({ "name": "Rue", "description": " " })),
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1508,12 +1590,12 @@ mod tests {
 
         let lines = |who: &[&str]| json!({ "introduce": [], "messages": who.iter().map(|w| json!({ "character": w, "text": "Hi." })).collect::<Vec<_>>() });
         assert_eq!(
-            run(&call(SPEAK, &lines(&["Katniss", "Cato"])), &mut cast, &mut scene, &mut memories, Some(&gale)),
+            run(&mut call(SPEAK, &lines(&["Katniss", "Cato"])), &mut cast, &mut scene, &mut memories, Some(&gale)),
             "Spoken."
         );
         // Acting moves someone into the scene; a stranger is reported, not added.
         let noted = run(
-            &call(SPEAK, &lines(&["Haymitch", "Rue", "Gale", "Rue"])),
+            &mut call(SPEAK, &lines(&["Haymitch", "Rue", "Rue"])),
             &mut cast,
             &mut scene,
             &mut memories,
@@ -1522,8 +1604,8 @@ mod tests {
         assert!(
             noted.contains("Moved into the scene: Haymitch.")
                 && noted.contains("Not in the cast with a description: Rue.")
+                && !noted.contains("Rue, Rue")
         );
-        assert!(noted.contains("Never speak or act for the user's character.") && !noted.contains("Rue, Rue"));
         assert!(cast.iter().all(|m| m.present) && !cast.iter().any(|m| m.name == "Rue" || m.name == "Gale"));
         assert_eq!(
             undescribed([&call(SPEAK, &lines(&["Rue", "Katniss", "rue", "Gale"]))].into_iter(), &cast, Some(&gale)),
@@ -1532,7 +1614,7 @@ mod tests {
 
         // Introduced in the same call, a newcomer is cast before they act.
         let introduced = json!({ "introduce": [{ "name": "Rue", "description": "A girl from District 11." }], "lines": [{ "character": "Rue", "text": "Hi." }] });
-        let spoken = run(&call(SPEAK, &introduced), &mut cast, &mut scene, &mut memories, None);
+        let spoken = run(&mut call(SPEAK, &introduced), &mut cast, &mut scene, &mut memories, None);
         assert!(spoken.starts_with("Spoken. Rue joined the cast") && !spoken.contains("Not in the cast"), "{spoken}");
         assert!(undescribed([&call(SPEAK, &introduced)].into_iter(), &cast, None).is_empty());
 
@@ -1541,7 +1623,7 @@ mod tests {
         assert_eq!(undescribed([&call(SPEAK, &lines(&["Rex"]))].into_iter(), &cast, None), ["Rex"]);
         assert_eq!(
             run(
-                &call(CREATE_CHARACTER, &json!({ "name": "Rex", "description": "A clone captain." })),
+                &mut call(CREATE_CHARACTER, &json!({ "name": "Rex", "description": "A clone captain." })),
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1552,11 +1634,12 @@ mod tests {
         assert!(undescribed([&call(SPEAK, &lines(&["Rex"]))].into_iter(), &cast, None).is_empty());
 
         assert!(
-            run(&call(SPEAK, &json!({ "lines": [] })), &mut cast, &mut scene, &mut memories, None).starts_with("Error")
+            run(&mut call(SPEAK, &json!({ "lines": [] })), &mut cast, &mut scene, &mut memories, None)
+                .starts_with("Error")
         );
         assert!(
             run(
-                &ToolCall { call_id: "c".into(), name: SPEAK.into(), arguments: "{".into(), extra: String::new() },
+                &mut ToolCall { call_id: "c".into(), name: SPEAK.into(), arguments: "{".into(), extra: String::new() },
                 &mut cast,
                 &mut scene,
                 &mut memories,
@@ -1564,18 +1647,18 @@ mod tests {
             )
             .starts_with("Error")
         );
-        assert!(run(&call("fly", &json!({})), &mut cast, &mut scene, &mut memories, None).starts_with("Error"));
+        assert!(run(&mut call("fly", &json!({})), &mut cast, &mut scene, &mut memories, None).starts_with("Error"));
         assert!(scene.is_empty(), "no call set a scene yet");
 
         // Moving on: a new scene, and Haymitch stays behind after speaking.
         let moved = json!({ "scene": " The train, at dusk. ", "lines": [{ "character": "Haymitch", "text": "Go." }], "leave": ["haymitch", "Nobody"] });
-        let noted = run(&call(SPEAK, &moved), &mut cast, &mut scene, &mut memories, None);
+        let noted = run(&mut call(SPEAK, &moved), &mut cast, &mut scene, &mut memories, None);
         assert!(noted.contains("Left the scene: Haymitch.") && noted.ends_with("Scene set."), "{noted}");
         assert!(scene == "The train, at dusk." && cast.iter().any(|m| m.name == "Haymitch" && !m.present));
-        let shown = display(&parts([(SPEAK, moved.to_string().as_str())].into_iter()));
+        let shown = display(&parts([(SPEAK, moved.to_string().as_str())].into_iter(), |_| false));
         assert_eq!(shown, "*The train, at dusk.*\n\n**Haymitch**: Go.");
         let kept = json!({ "scene": "", "lines": [{ "character": "Katniss", "text": "Hi." }] });
-        run(&call(SPEAK, &kept), &mut cast, &mut scene, &mut memories, None);
+        run(&mut call(SPEAK, &kept), &mut cast, &mut scene, &mut memories, None);
         assert_eq!(scene, "The train, at dusk.", "an empty scene keeps the last one");
 
         assert!(shows_speech(&call(SPEAK, &lines(&["Katniss"]))));
