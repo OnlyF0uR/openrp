@@ -1697,13 +1697,22 @@ impl Chat {
         // Settings opened by this frame's click must not take that click for one outside them.
         let settings_were_open = self.settings_open;
         let modal = spotlight || self.settings_open;
-        ui.blocker = if modal {
+        if self.page == Page::Chat {
+            self.sync_character_form();
+        }
+        // A dialog over the story (editing someone, the direction, the
+        // memories) covers the whole window, as the settings do; a new
+        // story's form is the page itself.
+        let dialog = self.page == Page::Chat && self.character_form.is_some() && !self.current().needs_player();
+        // What the dialog's own controls may not take: an open menu or notice.
+        let beneath = if modal {
             Some(view)
         } else if self.menu.is_some() {
             self.menu_rect
         } else {
             self.notices_rect
         };
+        ui.blocker = if dialog { Some(view) } else { beneath };
         self.draw_sidebar(p, ui, sidebar, actions);
         let toolbar = match self.page {
             Page::Library(kind) => {
@@ -1723,17 +1732,11 @@ impl Chat {
                 [Rect::default(); 2]
             }
             Page::Chat => {
-                self.sync_character_form();
-                // A dialog editing the player covers the story: nothing
-                // beneath it reacts.
-                let editing = self.character_form.is_some() && !self.current().needs_player();
                 let covered = ui.blocker;
                 // The cast panel beside the story, or floating over it.
                 let panel = self.cast_panel(area);
                 let floating = panel.filter(|(_, docked)| !docked).map(|(rect, _)| rect);
-                if editing && !modal {
-                    ui.blocker = Some(main);
-                } else if ui.blocker.is_none() {
+                if ui.blocker.is_none() {
                     ui.blocker = floating;
                 }
                 if self.draw_header(p, ui, main, panel.is_some(), actions) {
@@ -1754,16 +1757,16 @@ impl Chat {
                     self.draw_messages(p, ui, messages, actions);
                     card
                 };
-                ui.blocker = if editing && !modal { Some(main) } else { covered };
+                ui.blocker = covered;
                 let member_menu = panel.map(|panel| self.draw_cast_panel(p, ui, panel, actions)).unwrap_or_default();
-                if editing {
-                    ui.blocker = covered;
-                    self.draw_character_form(p, ui, main, actions);
-                }
                 [card, member_menu]
             }
         };
         frame(p, main);
+        if dialog {
+            ui.blocker = beneath;
+            self.draw_character_form(p, ui, view, actions);
+        }
         if self.settings_open {
             ui.blocker = if spotlight { Some(view) } else { self.menu_rect.filter(|_| self.menu.is_some()) };
             let totals = self.totals();

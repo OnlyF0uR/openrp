@@ -44,7 +44,7 @@ fn snapshots() {
         let mut menu = story(&dir);
         menu.edit_direction();
         menu.menu = Some(Menu::Reasoning);
-        menu.menu_anchor = Rect::new(788.0, 308.0, 168.0, 32.0);
+        menu.menu_anchor = Rect::new(808.0, 290.0, 168.0, 32.0);
         // A story's menu, open under its row in the sidebar.
         let mut session = story(&dir);
         session.menu = Some(Menu::Session(session.current));
