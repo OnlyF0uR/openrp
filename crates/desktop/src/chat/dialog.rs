@@ -808,9 +808,11 @@ impl Chat {
         // Never taller than the window (at any zoom): what does not fit
         // scrolls, above buttons that stay in sight.
         let card_h = height.min((area.h - 32.0).max(FOOTER_H + 120.0));
+        // As a dialog it arrives like every modal: dimming in, rising a little.
+        let appear = if editing { ui.appear(id(("modal", "dialog"))) } else { 1.0 };
         let card = Rect::new(
             area.x + ((area.w - width) * 0.5).round(),
-            area.y + ((area.h - card_h) * 0.42).max(16.0).round(),
+            (area.y + ((area.h - card_h) * 0.42).max(16.0) + 10.0 * (1.0 - appear)).round(),
             width,
             card_h,
         );
@@ -827,9 +829,9 @@ impl Chat {
             ui.blocker = Some(Rect::new(-1e9, -1e9, 2e9, 2e9));
         }
         if editing {
-            p.rect(area, t.scrim, 0.0);
+            p.rect(area, fade(t.scrim, appear), 0.0);
         }
-        p.shadow(Rect::new(card.x, card.y + 8.0, card.w, card.h), t.shadow, theme::RADIUS + 4.0, 32.0);
+        p.shadow(Rect::new(card.x, card.y + 8.0, card.w, card.h), fade(t.shadow, appear), theme::RADIUS + 4.0, 32.0);
         p.bordered(card, t.surface, theme::RADIUS + 4.0, 1.0, t.border_strong);
         let clip = p.push_clip(view);
 
@@ -1063,14 +1065,15 @@ impl Chat {
         let chrome = 24.0 + 30.0 + note_h + 12.0 + 30.0 + 24.0 + 34.0 + 24.0;
         let list_h = content_h.min((area.h - 32.0 - chrome).max(48.0));
         let height = chrome + list_h;
+        let appear = ui.appear(id(("modal", "dialog")));
         let card = Rect::new(
             area.x + ((area.w - width) * 0.5).round(),
-            area.y + ((area.h - height) * 0.42).max(16.0).round(),
+            (area.y + ((area.h - height) * 0.42).max(16.0) + 10.0 * (1.0 - appear)).round(),
             width,
             height,
         );
-        p.rect(area, t.scrim, 0.0);
-        p.shadow(Rect::new(card.x, card.y + 8.0, card.w, card.h), t.shadow, theme::RADIUS + 4.0, 32.0);
+        p.rect(area, fade(t.scrim, appear), 0.0);
+        p.shadow(Rect::new(card.x, card.y + 8.0, card.w, card.h), fade(t.shadow, appear), theme::RADIUS + 4.0, 32.0);
         p.bordered(card, t.surface, theme::RADIUS + 4.0, 1.0, t.border_strong);
 
         let x = card.x + 24.0;
