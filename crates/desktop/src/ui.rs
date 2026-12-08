@@ -228,6 +228,14 @@ pub mod icon {
     pub const PLUG: char = '\u{e37f}';
     /// A folder: where the data is.
     pub const FOLDER: char = '\u{e0d7}';
+    /// An `i` in a circle (`info`): about the app.
+    pub const INFO: char = '\u{e0f9}';
+    /// An arrow into a tray (`download`): an update.
+    pub const DOWNLOAD: char = '\u{e0b2}';
+    /// A tick in a badge (`badge-check`): the newest version.
+    pub const BADGE_CHECK: char = '\u{e241}';
+    /// A scroll with lines (`scroll-text`): release notes.
+    pub const SCROLL: char = '\u{e45f}';
 }
 
 /// A square ghost button showing `glyph`, faint until hovered. Returns

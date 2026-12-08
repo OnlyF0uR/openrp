@@ -38,6 +38,9 @@ fn snapshots() {
     for scheme in Scheme::ALL {
         let mut settings = story(&dir);
         settings.settings_open = true;
+        let mut about = story(&dir);
+        about.settings_open = true;
+        about.settings.show_about();
         let mut worlds = story(&dir);
         worlds.page = Page::Library(Kind::World);
         // The thinking menu, open from its button in the Direction form.
@@ -88,6 +91,7 @@ fn snapshots() {
             ("hello", hello),
             ("story", story(&dir)),
             ("settings", settings),
+            ("about", about),
             ("worlds", worlds),
             ("menu", menu),
             ("session", session),

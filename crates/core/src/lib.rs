@@ -23,6 +23,7 @@ mod responses;
 mod session;
 mod sse;
 mod story;
+pub mod update;
 
 pub use card::{card_json, embed_card, macros, read_card, read_lorebook};
 pub use client::{Client, Model};

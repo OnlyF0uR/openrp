@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
+use openrp_core::update;
 use openrp_core::{
     Character, Client, Config, Error, InputItem, Library, LoreEntry, Model, Persona, Portraits, ResponseRequest, Role,
     STORY_EXTENSION, SearchHit, Session, SessionStore, SessionSummary, Story, StreamEvent, ToolCall, ToolChoice,
@@ -161,6 +162,8 @@ pub enum WorkerEvent {
     },
     /// A thumbnail was decoded (or could not be).
     Thumbnail(ImageKey, Result<Vec<u8>, String>),
+    /// How an update job came along: where a download is, or what it came to.
+    Update(update::Report),
     /// Something went wrong out of sight (a file could not be written):
     /// what to tell the user, and whether the data folder can help.
     Problem {
@@ -249,6 +252,10 @@ pub enum Action {
     OpenDataDir,
     /// Open a link from a reply in the browser.
     OpenLink(String),
+    /// Look for a newer version, or download one.
+    Update(update::Job),
+    /// Move the downloaded version in and restart into it.
+    InstallUpdate(update::Staged),
     /// Put text on the clipboard.
     Copy(String),
     /// A reply finished or failed: flash the window if it is in the background.
@@ -348,6 +355,8 @@ pub struct App {
     zoom: u16,
     /// The title bar's close button was clicked: the app exits.
     quit: bool,
+    /// An update was moved in: what starts once the app has closed.
+    restart: Option<PathBuf>,
     /// When the title bar strip was last pressed, to maximize on a second press.
     title_press: Option<f32>,
 }
@@ -452,6 +461,7 @@ impl App {
             ime_area: None,
             zoom,
             quit: false,
+            restart: None,
             title_press: None,
         };
         app.ui.focused = true;
@@ -754,6 +764,7 @@ impl App {
                 self.models_failures += 1;
                 self.models_retry = Some(Instant::now() + wait);
             }
+            (WorkerEvent::Update(report), Screen::Chat(chat)) => chat.update_report(report),
             (WorkerEvent::Problem { text, folder }, Screen::Chat(chat)) => chat.notify(text, folder),
             (WorkerEvent::Problem { text, .. }, Screen::Login(login)) => login.problem = Some(text),
             (WorkerEvent::SessionLoaded { conversation, result }, Screen::Chat(chat)) => {
@@ -1045,6 +1056,31 @@ impl App {
                     log::error(format!("cannot open link: {e}"));
                 }
             }
+            Action::Update(job) => {
+                self.spawn(move |_, proxy| {
+                    let said = |report| {
+                        let _ = proxy.send_event(WorkerEvent::Update(report));
+                    };
+                    let report = update::run(job, &said);
+                    if let update::Report::Checked(Err(why)) | update::Report::Downloaded(Err(why)) = &report {
+                        log::error(format!("update failed: {why}"));
+                    }
+                    WorkerEvent::Update(report)
+                });
+            }
+            Action::InstallUpdate(staged) => match staged.install() {
+                // Closing as on Quit, so everything is saved; the new version starts after.
+                Ok(start) => {
+                    self.restart = Some(start);
+                    self.quit = true;
+                }
+                Err(why) => {
+                    log::error(format!("cannot install version {}: {why}", staged.version));
+                    if let Screen::Chat(chat) = &mut self.screen {
+                        chat.update_failed(why);
+                    }
+                }
+            },
             Action::Copy(text) => copy(&mut self.clipboard, &text),
             Action::Attention if !self.ui.focused => {
                 self.window.request_user_attention(Some(UserAttentionType::Informational));
@@ -1210,6 +1246,11 @@ impl App {
         if self.ui.animating || busy {
             self.window.request_redraw();
         }
+    }
+
+    /// What to start once the app has closed: the version an update moved in.
+    pub fn take_restart(&mut self) -> Option<PathBuf> {
+        self.restart.take()
     }
 
     /// How long the event loop may sleep: until the caret blinks next or the

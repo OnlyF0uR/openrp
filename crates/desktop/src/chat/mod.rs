@@ -900,6 +900,16 @@ impl Chat {
         self.settings.set_provider(provider);
     }
 
+    /// What an update job came to, or how far a download is.
+    pub fn update_report(&mut self, report: openrp_core::update::Report) {
+        self.settings.update_report(report);
+    }
+
+    /// The downloaded version could not be moved in: nothing changed.
+    pub fn update_failed(&mut self, why: String) {
+        self.settings.update_failed(why);
+    }
+
     /// Tells the user about a problem, with a way to the data folder when
     /// it can help.
     pub fn notify(&mut self, text: String, folder: bool) {
@@ -1770,10 +1780,11 @@ impl Chat {
         if self.settings_open {
             ui.blocker = if spotlight { Some(view) } else { self.menu_rect.filter(|_| self.menu.is_some()) };
             let totals = self.totals();
+            let busy = self.conversations.iter().any(Conversation::busy);
             let utility =
                 self.utility_model.as_deref().map_or("Same as the story", |id| model_name(&self.models, id)).to_owned();
             let (anchor, left) =
-                self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, actions);
+                self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, busy, actions);
             if let Some(anchor) = anchor {
                 self.menu = if self.menu == Some(Menu::UtilityModel) { None } else { Some(Menu::UtilityModel) };
                 self.menu_scroll = 0.0;

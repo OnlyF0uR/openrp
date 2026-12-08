@@ -274,12 +274,23 @@ cargo clippy --workspace --all-targets
   app cannot read shows the start of it. A crash writes
   `~/.openrp/desktop-crash.log` and says so; if the window cannot open, a dialog says why. A
   lost GPU (a driver update or reset) is set up again. Only one copy of the app runs at a time.
+- **Updates, when you ask**: Settings › About shows the version and a **Check for updates**
+  button; the app never looks by itself. A newer release is downloaded with **Update** and moved
+  in with **Restart to update**. Each release carries `update.manifest`, the size and SHA-256 of
+  every file the app updates from, signed with Ed25519; the app believes only a manifest signed
+  with the key compiled into it (`packaging/update-key.pub`), only for a newer version, and only
+  a download with that size and digest. It replaces itself where it runs, so a copy unpacked
+  anywhere updates too: the executable on Windows (from the bare `openrp-windows-x86_64.exe`) and
+  Linux (from its archive, unpacked with the system's `tar`), the whole `OpenRP.app` on macOS.
+  The swap moves the old version aside and puts it back if the new one cannot be moved in; the
+  new copy waits for the old one to close (`--after-update`) and clears what was left beside it.
+  A folder the app cannot write to sends you to the download page instead.
 
 ## Layout
 
 | Crate             | Purpose                                                                          |
 |-------------------|----------------------------------------------------------------------------------|
-| `crates/core` (`openrp-core`) | API client: models and streaming replies with tools (Chat Completions for any OpenAI-compatible provider, `messages.rs` for Anthropic), config, sessions, worlds and characters, character cards and lorebooks (`card.rs`), story files (`story.rs`) |
+| `crates/core` (`openrp-core`) | API client: models and streaming replies with tools (Chat Completions for any OpenAI-compatible provider, `messages.rs` for Anthropic), config, sessions, worlds and characters, character cards and lorebooks (`card.rs`), story files (`story.rs`), signed self-updates (`update.rs`) |
 | `crates/desktop`  | The app (`openrp`): winit window, wgpu renderer, text engine, immediate-mode UI  |
 
 `crates/desktop/src`:
@@ -310,7 +321,8 @@ cargo clippy --workspace --all-targets
   `chat/partner.rs` shows a chat's character (the introduction atop it, its header actions);
   `chat/stream.rs` streams replies, builds the story and chat prompts, retries failed requests and
   compacts long conversations.
-- `spotlight.rs`, `settings.rs`, `login.rs`: the other surfaces.
+- `spotlight.rs`, `settings.rs`, `login.rs`: the other surfaces; `update.rs`: the About page and
+  its updater.
 - `library.rs`: the Worlds, Characters and Personas pages (a grid of picture cards; filter, tags, favourites, card import), their
   form with its sections (greetings, example dialogue, lore) and portraits.
 - `chat/cast.rs`: Play and chats with a character (`Chat::chat_with`), a story's cast panel and
@@ -334,10 +346,16 @@ writer thread, in order, which finishes its queue before the app exits; the exce
 portraits copied in (picked, or from an imported card) under fresh names, and exports, which
 the worker that asked where writes there.
 
-CI (`.github/workflows/ci.yml`) runs clippy and the tests on Windows, macOS and Linux for every
-push to `main` (not for pull requests). Pushing a `v*` tag attaches release builds to a GitHub release: `openrp.exe` (icon embedded), `OpenRP.app`
-for macOS, and for Linux the binary with `openrp.desktop`, its icon and `install.sh` (installs
-all three for the current user). The packaging files are in `packaging/`.
+CI (`.github/workflows/ci.yml`) runs fmt, clippy and the tests on Windows, macOS and Linux for
+every push to `main` (not for pull requests). A push to `main` whose workspace version has no
+`v<version>` tag yet publishes that release (as does pushing a `v*` tag): `openrp.exe` (icon
+embedded) zipped and bare, `OpenRP.app` for macOS, and for Linux the binary with
+`openrp.desktop`, its icon and `install.sh` (installs all three for the current user). The
+release is signed by `packaging/manifest.sh` with the Actions secret `UPDATE_SIGNING_KEY` (the
+private half of `packaging/update-key.pub`, never in the repository; without it nothing is
+published) and checked with the app's own code before it goes out:
+`OPENRP_RELEASE=<folder> cargo test -p openrp-core update::tests::a_built_release_is_one_the_app_takes -- --ignored`.
+The packaging files are in `packaging/`.
 
 ## Provider and storage
 
@@ -360,6 +378,9 @@ lives in `~/.openrp/`:
 - `desktop.log`, `desktop-crash.log`: problems and crashes; `desktop.lock`: held while the app
   runs, so a second copy refuses to start.
 
+An update leaves nothing in `~/.openrp/`: what it writes sits beside the app (`<name>.download`,
+`.new`, `.old`), and the next start removes it.
+
 Stories, worlds and characters record the format version that wrote them: older ones are
 upgraded as they are read, and one from a newer version is shown but never saved over (a
 story from a newer version is listed but does not open).
@@ -380,7 +401,9 @@ A saved key is only ever sent to the address it was saved for.
 - Lore keys are plain words: SillyTavern's regex keys, secondary keys and recursion are not
   read, and the lore a story state carries is capped in characters, not tokens. Compressed PNG
   text chunks and CHARX (zip) cards are not read.
-- Release builds are unsigned (the macOS `.app` is ad-hoc signed only) and there are no installers.
+- Release builds are not code-signed (the macOS `.app` is ad-hoc signed only) and there are no
+  installers; updates are signed with the release key instead. Copies older than 0.3 have no
+  updater and are replaced by hand once.
 
 ## License
 

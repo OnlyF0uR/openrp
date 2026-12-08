@@ -1,5 +1,5 @@
 //! The settings, a modal with a page per section down its left:
-//! appearance, models, usage, and the provider and data.
+//! appearance, models, usage, the provider and data, and the app itself.
 
 use arboard::Clipboard;
 use winit::event::KeyEvent;
@@ -13,6 +13,7 @@ use crate::provider::ProviderForm;
 use crate::text::Style;
 use crate::theme::{self, Palette, Scheme};
 use crate::ui::{ButtonStyle, Scroll, Ui, button, chevron, icon, icon_button, id, modal, row, segmented};
+use crate::update::{self, Updater};
 
 /// The modal's size, where the window has it to give.
 const SIZE: (f32, f32) = (940.0, 660.0);
@@ -40,10 +41,11 @@ enum Tab {
     Models,
     Usage,
     Provider,
+    About,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Appearance, Self::Models, Self::Usage, Self::Provider];
+    const ALL: [Self; 5] = [Self::Appearance, Self::Models, Self::Usage, Self::Provider, Self::About];
 
     /// Its name, its icon, and what the page is for.
     fn label(self) -> (&'static str, char, &'static str) {
@@ -52,6 +54,7 @@ impl Tab {
             Self::Models => ("Models", icon::SPARKLES, "The story's model is picked under the message box."),
             Self::Usage => ("Usage", icon::CHART, "Totals across every story saved on this device."),
             Self::Provider => ("Provider", icon::PLUG, "Where replies come from. Your stories stay on this device."),
+            Self::About => ("About", icon::INFO, "The version you run, and a newer one when you ask for it."),
         }
     }
 }
@@ -73,11 +76,18 @@ pub struct SettingsView {
     scroll: Scroll,
     /// The providers saved, and a new one being entered.
     form: ProviderForm,
+    /// How far updating the app has come.
+    updater: Updater,
 }
 
 impl Default for SettingsView {
     fn default() -> Self {
-        Self { tab: Tab::default(), scroll: Scroll::default(), form: ProviderForm::new("", None, Vec::new()) }
+        Self {
+            tab: Tab::default(),
+            scroll: Scroll::default(),
+            form: ProviderForm::new("", None, Vec::new()),
+            updater: Updater::default(),
+        }
     }
 }
 
@@ -86,6 +96,22 @@ impl SettingsView {
     pub fn set_provider(&mut self, provider: Provider) {
         let active = Some((provider.base_url, provider.has_key)).filter(|(url, _)| !url.is_empty());
         self.form = ProviderForm::new("", active, provider.saved);
+    }
+
+    /// What an update job came to, or how far a download is.
+    pub fn update_report(&mut self, report: openrp_core::update::Report) {
+        self.updater.report(report);
+    }
+
+    /// The new version could not be moved in: nothing changed.
+    pub fn update_failed(&mut self, why: String) {
+        self.updater = Updater::Failed(why);
+    }
+
+    /// Opens the About page, where updates are.
+    #[cfg(test)]
+    pub fn show_about(&mut self) {
+        self.tab = Tab::About;
     }
 
     /// Keyboard input for the provider form, on its tab.
@@ -122,7 +148,7 @@ impl SettingsView {
     }
 
     /// Draws the settings over `view`. `utility` names the background
-    /// model. Returns where that model's button is when it was clicked, to
+    /// model; `busy` says a reply is being written. Returns where that model's button is when it was clicked, to
     /// open the model menu there, and whether the settings were left (the
     /// close button, or a click outside them).
     #[allow(clippy::too_many_arguments, reason = "one argument per setting shown; a struct would only rename them")]
@@ -135,6 +161,7 @@ impl SettingsView {
         reasoning: ReasoningView,
         utility: &str,
         totals: Totals,
+        busy: bool,
         actions: &mut Vec<Action>,
     ) -> (Option<Rect>, bool) {
         let t = p.theme;
@@ -258,6 +285,7 @@ impl SettingsView {
                 }
                 y += ROW_H;
             }
+            Tab::About => y = update::draw(p, ui, (x, y, width), &mut self.updater, busy, actions),
         }
         p.set_clip(clip);
         let content = y + offset - area.y + 24.0;
