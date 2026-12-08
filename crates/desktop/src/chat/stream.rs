@@ -1235,7 +1235,9 @@ impl Chat {
                 // next, made to call create_character.
                 let turn = entries.iter().rposition(|e| e.message.role == Role::User).map_or(0, |i| i + 1);
                 let calls = entries[turn..].iter().flat_map(|e| e.message.tool_calls.iter().map(|r| &r.call));
-                let repair = complete && !tools::undescribed(calls, cast, player.as_ref()).is_empty();
+                // One repair a reply: a model that could not describe them
+                // once would only spend more requests showing nothing.
+                let repair = complete && !was_repair && !tools::undescribed(calls, cast, player.as_ref()).is_empty();
                 // A reply that only called tools (say, created a character)
                 // showed nothing yet: the model carries on. A repair showed
                 // its turn already.

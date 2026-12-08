@@ -4,7 +4,7 @@
 use winit::window::CursorIcon;
 
 use super::stream::MAX_RETRIES;
-use openrp_core::{CastMember, Player, Role};
+use openrp_core::{CastMember, Player, Role, Usage};
 
 use super::names::{self, Who};
 use super::partner::{draw_intro, intro_height};
@@ -112,8 +112,16 @@ impl Entry {
     }
 
     /// Rebuilds stale documents and returns the entry's height at `width`;
-    /// `voice`: how the conversation is told (see [`Voice`]).
-    fn measure(&mut self, p: &Painter, width: f32, live: bool, voice: Voice<'_>, view: ReasoningView) -> f32 {
+    /// `voice`: how the conversation is told (see [`Voice`]); `caption`:
+    /// it ends its reply, so the reply's caption row is under it.
+    fn measure(
+        &mut self,
+        p: &Painter,
+        width: f32,
+        (live, caption): (bool, bool),
+        voice: Voice<'_>,
+        view: ReasoningView,
+    ) -> f32 {
         let (story, _, _) = voice;
         self.refresh_display(live, voice);
         let boxed = self.boxed();
@@ -182,11 +190,46 @@ impl Entry {
         if !thinking {
             height += doc_h;
         }
-        if !live {
+        if !live && caption {
             height += META_H;
         }
         height
     }
+
+    /// A finished step of a reply that shows nothing: a story's round that
+    /// only called tools (made someone, remembered something).
+    fn silent(&self, live: bool, view: ReasoningView) -> bool {
+        let message = &self.message;
+        !live
+            && message.role == Role::Assistant
+            && !message.failed
+            && !message.compaction
+            && self.display.trim().is_empty()
+            && self.parts.is_empty()
+            && !self.reasoning_row(false, view)
+    }
+}
+
+/// Which entries end a reply, under which its caption (model, tokens,
+/// cost) is drawn for all its steps: the index of each such entry's first
+/// step. A story's reply can take several requests (tool rounds); they read
+/// as one reply, with one caption.
+fn reply_ends(entries: &[Entry]) -> Vec<Option<usize>> {
+    let step = |e: &Entry| e.message.role == Role::Assistant && !e.message.failed && !e.message.compaction;
+    let mut ends = vec![None; entries.len()];
+    let mut start = 0;
+    for (index, entry) in entries.iter().enumerate() {
+        if !step(entry) {
+            continue;
+        }
+        if index == 0 || !step(&entries[index - 1]) {
+            start = index;
+        }
+        if entries.get(index + 1).is_none_or(|next| !step(next)) {
+            ends[index] = Some(start);
+        }
+    }
+    ends
 }
 
 impl Chat {
@@ -259,6 +302,7 @@ impl Chat {
 
         // Each turn's actions sit under its anchor: entry index -> its turn.
         let mut anchors = vec![None; conversation.entries.len()];
+        let ends = reply_ends(&conversation.entries);
         let mut next = 0;
         while next < conversation.entries.len() {
             let turn = turns::turn(&conversation.entries, next);
@@ -319,17 +363,34 @@ impl Chat {
         let mut content_h = 24.0 + intro_h + footer_h;
         for (index, entry) in conversation.entries.iter_mut().enumerate() {
             let live = live_entry == Some(entry.id);
-            content_h += entry_height(
+            let height = entry_height(
                 entry,
                 edit_height(entry.id),
-                anchors[index].is_some(),
+                (anchors[index].is_some(), ends[index].is_some()),
                 p,
                 width,
                 live,
                 (story, partner, &user),
                 reasoning_view,
-            ) + MESSAGE_GAP;
+            );
+            if height > 0.0 {
+                content_h += height + MESSAGE_GAP;
+            }
         }
+        // Each reply's caption, and what its Copy copies: all its steps.
+        let captions: Vec<Option<(Option<String>, String)>> = ends
+            .iter()
+            .enumerate()
+            .map(|(index, start)| {
+                let steps = &conversation.entries[(*start)?..=index];
+                let usage = steps.iter().fold(Usage::default(), |sum, e| sum + e.message.usage);
+                let spent = steps.iter().map(|e| e.message.cost).sum();
+                let model = steps.iter().rev().find_map(|e| e.message.model.as_deref());
+                let caption = model.map(|model| usage_caption(model_name(models, model), usage, spent));
+                let shown: Vec<&str> = steps.iter().map(|e| e.display.trim()).filter(|d| !d.is_empty()).collect();
+                Some((caption, shown.join("\n\n")))
+            })
+            .collect();
         let max_scroll = (content_h - view.h).max(0.0);
 
         if ui.hovered(view) && ui.scroll != 0.0 {
@@ -400,8 +461,19 @@ impl Chat {
             let live = live_entry == Some(entry.id);
             let editing = edit_height(entry.id);
             let anchor = anchors[index].clone();
-            let height =
-                entry_height(entry, editing, anchor.is_some(), p, width, live, (story, partner, &user), reasoning_view);
+            let height = entry_height(
+                entry,
+                editing,
+                (anchor.is_some(), ends[index].is_some()),
+                p,
+                width,
+                live,
+                (story, partner, &user),
+                reasoning_view,
+            );
+            if height <= 0.0 {
+                continue;
+            }
             let area = Rect::new(x, y, width, height);
             y += height + MESSAGE_GAP;
             if entry.message.role == Role::User || index == 0 {
@@ -687,18 +759,19 @@ impl Chat {
                 continue;
             }
             // Caption and hover actions under a finished reply.
+            let Some((caption, shown)) = &captions[index] else { continue };
             let meta_y = top + 6.0;
-            if let Some(model) = &entry.message.model {
-                let text = usage_caption(model_name(models, model), entry.message.usage, entry.message.cost);
-                let caption = p.layout(&text, theme::TINY, None);
+            if let Some(text) = caption {
+                let caption = p.layout(text, theme::TINY, None);
                 p.text(&caption, x, meta_y + (24.0 - caption.height()) * 0.5, t.text_faint);
             }
             let is_copied = copied.is_some_and(|(id, code, _)| id == entry.id && code.is_none());
-            let has_copy = !entry.display.is_empty();
-            if has_copy && ((in_view && ui.hovered(area)) || is_copied) {
+            let has_copy = !shown.is_empty();
+            let reply = Rect::new(x, turn_top, width, area.bottom() - turn_top);
+            if has_copy && ((in_view && ui.hovered(reply)) || is_copied) {
                 let glyph = if is_copied { icon::CHECK } else { icon::COPY };
                 if icon_button(p, ui, Rect::new(area.right() - 28.0, meta_y, 28.0, 26.0), glyph, true) {
-                    effects.copy = Some((entry.id, None, entry.display.clone()));
+                    effects.copy = Some((entry.id, None, shown.clone()));
                 }
             }
             // The turn's actions, left of Copy (which keeps its place).
@@ -967,12 +1040,14 @@ fn part_height(part: &Part, doc: &Doc) -> f32 {
 }
 
 /// Height of `entry`: `edit_h` while it is being edited, otherwise its
-/// laid-out height, plus the actions row when it is a boxed turn anchor.
+/// laid-out height, plus the actions row when it is a boxed turn anchor;
+/// nothing for a step that shows nothing (unless its reply's caption is
+/// under it). `caption`: it ends a reply.
 #[allow(clippy::too_many_arguments, reason = "layout inputs; a struct would only rename them")]
 fn entry_height(
     entry: &mut Entry,
     edit_h: Option<f32>,
-    anchor: bool,
+    (anchor, caption): (bool, bool),
     p: &Painter,
     width: f32,
     live: bool,
@@ -982,7 +1057,10 @@ fn entry_height(
     if let Some(height) = edit_h {
         return height;
     }
-    let height = entry.measure(p, width, live, voice, view);
+    let height = entry.measure(p, width, (live, caption), voice, view);
+    if !caption && entry.silent(live, view) {
+        return 0.0;
+    }
     if anchor && entry.boxed() { height + META_H } else { height }
 }
 
@@ -1066,7 +1144,35 @@ fn draw_empty(p: &mut Painter, view: Rect, (name, path): (&str, Option<&str>)) {
 
 #[cfg(test)]
 mod tests {
-    use super::reasoning_label;
+    use openrp_core::{Role, StoredMessage};
+
+    use super::{Entry, reasoning_label, reply_ends};
+
+    #[test]
+    fn a_replys_steps_share_one_caption() {
+        let entry = |role: Role, failed: bool, compaction: bool| {
+            let mut message = StoredMessage::new(role, String::new());
+            (message.failed, message.compaction) = (failed, compaction);
+            Entry::new(0, message)
+        };
+        let (user, step) = (|| entry(Role::User, false, false), || entry(Role::Assistant, false, false));
+        let entries = [
+            user(),
+            step(),
+            step(),
+            step(),
+            user(),
+            step(),
+            entry(Role::Assistant, true, false),
+            entry(Role::Assistant, false, true),
+            step(),
+        ];
+        assert_eq!(
+            reply_ends(&entries),
+            [None, None, None, Some(1), None, Some(5), None, None, Some(8)],
+            "the last step of each run, which an error or a summary ends"
+        );
+    }
 
     #[test]
     fn reasoning_labels() {

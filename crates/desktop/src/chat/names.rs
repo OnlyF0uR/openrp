@@ -13,6 +13,10 @@
 //!
 //! A word models use for the user ("You", "User", "Player", `{{user}}`)
 //! means the user's character, unless someone in the story has that name.
+//!
+//! Some models (small Gemini ones) glue stray tokens of another script onto
+//! a name: "Lyra파트" for Lyra. A name that matches no one is tried once
+//! more without the letters of scripts nobody's name is written in.
 
 use openrp_core::{CastMember, Player};
 
@@ -77,6 +81,42 @@ pub enum Who {
 /// (see the module docs for how).
 #[must_use]
 pub fn resolve(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who> {
+    find(cast, player, name).or_else(|| {
+        let known = |c: char| {
+            let names = cast.iter().map(|m| (&m.name, &m.aliases)).chain(player.map(|p| (&p.name, &p.aliases)));
+            names
+                .flat_map(|(own, aliases)| std::iter::once(own).chain(aliases))
+                .any(|n| n.chars().any(|k| same_script(c, k)))
+        };
+        let kept: String = name.chars().filter(|&c| !c.is_alphanumeric() || known(c)).collect();
+        // Only a name of mixed scripts loses letters: one written wholly in
+        // another script is someone else's name, not a glitch.
+        (kept.len() != name.len() && kept.chars().any(char::is_alphanumeric))
+            .then(|| find(cast, player, &kept))
+            .flatten()
+    })
+}
+
+/// A coarse writing system of a letter: what never mixes inside one name.
+/// Japanese mixes kana with kanji, so they are one.
+fn script(c: char) -> u32 {
+    match u32::from(c) {
+        0..0x250 | 0x1E00..0x1F00 => 0,
+        0x370..0x400 | 0x1F00..0x2000 => 1,
+        0x400..0x530 => 2,
+        0x1100..0x1200 | 0x3130..0x3190 | 0xAC00..0xD7B0 => 3,
+        0x3040..0x3100 | 0x31F0..0x3200 | 0x3400..0xA000 | 0xF900..0xFB00 | 0xFF66..0xFFA0 | 0x20000..0x30000 => 4,
+        code => 0x100 + (code >> 7),
+    }
+}
+
+/// Whether two letters are written in the same script.
+fn same_script(a: char, b: char) -> bool {
+    a.is_alphanumeric() && b.is_alphanumeric() && script(a) == script(b)
+}
+
+/// [`resolve`] without its second try.
+fn find(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who> {
     if fold(name).is_empty() {
         return None;
     }
@@ -148,6 +188,9 @@ mod tests {
             assert_eq!(who(stand_in), Some(Who::Player), "{stand_in}");
             assert_eq!(resolve(&cast, None, stand_in), Some(Who::Player), "{stand_in}, with no player");
         }
+        assert_eq!(who("Gale파트"), Some(Who::Player), "letters of another script glued on");
+        assert_eq!(who("Rexパート"), Some(Who::Member(0)));
+        assert_eq!(who("파트"), None, "a name wholly in another script is someone else");
         let named = self::cast(&[("Player", &[])]);
         assert_eq!(resolve(&named, None, "player"), Some(Who::Member(0)), "a real name wins");
     }
@@ -159,5 +202,10 @@ mod tests {
         assert_eq!(resolve(&cast, None, "Captain Rex"), Some(Who::Member(1)));
         assert_eq!(resolve(&cast, None, "John"), None, "two Johns: no guess");
         assert!(same("Zoë", "zoë") && !same("", "") && !same("Ann", "Anne"));
+        // A cast written in that script keeps its letters.
+        let cast = self::cast(&[("민지", &[]), ("Mira", &[])]);
+        assert_eq!(resolve(&cast, None, "민지"), Some(Who::Member(0)));
+        assert_eq!(resolve(&cast, None, "Mira민"), None, "Hangul is a script of this story's names");
+        assert_eq!(resolve(&cast, None, "Mira Ж"), Some(Who::Member(1)));
     }
 }

@@ -34,7 +34,9 @@ cargo clippy --workspace --all-targets
   **Continue** (the arrow under their last reply, or `/continue`) has them carry on their last reply.
   The sidebar lists a chat under their face and name, with its latest words.
 - **Any model** your provider offers, with per-reply token captions (and prices and
-  costs, for a provider that lists them). Each story keeps its own model and reasoning effort,
+  costs, for a provider that lists them). A story's reply that took several requests (tool
+  rounds) reads as one reply: one caption, its tokens and cost summed, under its last step; a
+  step that only called tools shows nothing. Each story keeps its own model and reasoning effort,
   picked in its **Direction**. While a thinking model works, the reply
   shows "Thinking for 4s"; afterwards "Thought for 12s" expands to its reasoning (including
   what models like Gemma write inside `<thought>` or `<think>` tags). Settings
@@ -115,8 +117,8 @@ cargo clippy --workspace --all-targets
   2"): "the captain" or "your sister" means the cast member who fits, and a group or institution
   ("the guards", "the government") speaks through one person who stands for it. No
   one is cast without a description: if a model lets someone act without introducing them,
-  the app makes it describe them next (`tool_choice` forced to `create_character`, at most 3
-  rounds). `create_character` also adds someone who matters but is not acting yet. When the
+  the app makes it describe them next (`tool_choice` forced to `create_character`, once a
+  reply). `create_character` also adds someone who matters but is not acting yet. When the
   place or ambiance changes (you walk into a house, night falls), `speak` sets the new scene,
   and members who stay behind or walk off go in its `leave`.
 - **Your character is yours**: the model plays everyone else and never writes for you. The rule
@@ -128,7 +130,9 @@ cargo clippy --workspace --all-targets
   nothing shows nothing, and the model is asked again.
 - **Names that hold**: models are loose with names, so a name finds its character ignoring
   case and punctuation, by a name they had before, or by part of their name when only one
-  character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Renaming a
+  character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Letters of
+  a script nobody's name is written in, glued onto a name (small Gemini models write
+  "Lyra파트" for Lyra), are dropped when nothing else matches. Renaming a
   character (yours, or a cast member, in its dialog) keeps the old name as an alias, so earlier
   turns still mean them and nobody is cast twice. The model renames or redescribes a member
   itself with `update_character` (they reveal their real name, their role changes), shown as a

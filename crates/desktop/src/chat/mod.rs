@@ -3058,7 +3058,8 @@ mod tests {
         let next = start(&mut chat, "Good.");
         assert_eq!(next.tool_choice, Some(openrp_core::ToolChoice::Required), "back to normal");
 
-        // A model that never describes them gives up after the bounded rounds.
+        // A model that never describes them is asked once: a repair that
+        // fails is not repaired again.
         let skipped = r#"{"introduce":[],"lines":[{"character":"Echo","text":"Hey."}]}"#;
         let mut job = next;
         let mut calls = vec![ToolCall {
@@ -3080,6 +3081,6 @@ mod tests {
                 extra: String::new(),
             }];
         }
-        assert_eq!(rounds, 3);
+        assert_eq!(rounds, 1);
     }
 }
