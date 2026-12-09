@@ -132,7 +132,10 @@ cargo clippy --workspace --all-targets
   case and punctuation, by a name they had before, or by part of their name when only one
   character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Letters of
   a script nobody's name is written in, glued onto a name (small Gemini models write
-  "Lyra파트" for Lyra), are dropped when nothing else matches. Renaming a
+  "Lyra파트" for Lyra), are dropped when nothing else matches. A scene, words or action written
+  mostly in a script the story never uses (a small model that lost its way into a paragraph of
+  Arabic in an English story) is dropped before it is saved, and the model told to keep to the
+  story's language; a foreign word or name in a sentence stays. Renaming a
   character (yours, or a cast member, in its dialog) keeps the old name as an alias, so earlier
   turns still mean them and nobody is cast twice. The model renames or redescribes a member
   itself with `update_character` (they reveal their real name, their role changes), shown as a

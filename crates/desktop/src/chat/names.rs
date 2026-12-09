@@ -99,7 +99,7 @@ pub fn resolve(cast: &[CastMember], player: Option<&Player>, name: &str) -> Opti
 
 /// A coarse writing system of a letter: what never mixes inside one name.
 /// Japanese mixes kana with kanji, so they are one.
-fn script(c: char) -> u32 {
+pub(super) fn script(c: char) -> u32 {
     match u32::from(c) {
         0..0x250 | 0x1E00..0x1F00 => 0,
         0x370..0x400 | 0x1F00..0x2000 => 1,

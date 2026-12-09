@@ -669,6 +669,78 @@ fn cut_at_user(args: &mut Value, cast: &[CastMember], player: Option<&Player>) -
     true
 }
 
+/// The writing systems a story is written in: the scripts of the letters
+/// in the user's messages and the cast's names and descriptions.
+#[derive(Debug, Default)]
+pub struct Scripts(Vec<u32>);
+
+/// Letters of other scripts a text may hold before it reads as garbled.
+const FOREIGN_LETTERS: usize = 12;
+
+impl Scripts {
+    /// The scripts of `texts`' letters.
+    pub fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut seen = Vec::new();
+        for c in texts.into_iter().flat_map(str::chars).filter(|c| c.is_alphabetic()) {
+            let script = names::script(c);
+            if !seen.contains(&script) {
+                seen.push(script);
+            }
+        }
+        Self(seen)
+    }
+
+    /// Whether `text` is mostly letters of scripts the story never uses:
+    /// a small model that lost its way ("}UMNS" then a paragraph of Arabic in
+    /// an English story). A foreign word or name in a sentence is not.
+    #[must_use]
+    pub fn garbled(&self, text: &str) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        let (mut letters, mut foreign) = (0, 0);
+        for c in text.chars().filter(|c| c.is_alphabetic()) {
+            letters += 1;
+            foreign += usize::from(!self.0.contains(&names::script(c)));
+        }
+        foreign >= FOREIGN_LETTERS && foreign * 4 >= letters
+    }
+}
+
+/// Drops from a `speak` call what is garbled (see [`Scripts::garbled`]):
+/// its scene, and messages whose words or actions are. Returns what the
+/// model is told of it, if anything was.
+pub fn drop_garbled(call: &mut ToolCall, scripts: &Scripts) -> Option<String> {
+    if call.name != SPEAK {
+        return None;
+    }
+    let mut args = serde_json::from_str::<Value>(&call.arguments).ok()?;
+    let mut dropped = Vec::new();
+    if args.get("scene").and_then(Value::as_str).is_some_and(|scene| scripts.garbled(scene)) {
+        args["scene"] = Value::String(String::new());
+        dropped.push("the scene was not set");
+    }
+    let key = if args.get("messages").is_some() { "messages" } else { "lines" };
+    if let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) {
+        let before = list.len();
+        let readable = |m: &Value| {
+            !["text", "action"].iter().any(|k| m.get(k).and_then(Value::as_str).is_some_and(|t| scripts.garbled(t)))
+        };
+        list.retain(readable);
+        if list.len() < before {
+            dropped.push("garbled messages were dropped");
+        }
+    }
+    if dropped.is_empty() {
+        return None;
+    }
+    call.arguments = args.to_string();
+    Some(format!(
+        "Part of this call was garbled, not in the story's language, so {}. Write only in the language of the story.",
+        dropped.join(" and ")
+    ))
+}
+
 /// Runs `call` in a story with this `cast` (which it may grow or change),
 /// `scene` (which it may set), `memories` (which it may add to) and
 /// `player` (the user's character) and returns what the model is told. A
@@ -1354,6 +1426,30 @@ mod tests {
         for text in ["**é", "**a**", "*", "**\n**: x", "**Ünï**· x\n>"] {
             let _ = parse(text);
         }
+    }
+
+    #[test]
+    fn garbled_text_is_dropped() {
+        let scripts = Scripts::of(["The night market under the aqueduct.", "Mira Vale"]);
+        let arabic = "}UMNS نساحات الشحن الصناعي العظمى في كوروسكانت لا تزال تحمل بصمات التغيير";
+        assert!(scripts.garbled(arabic));
+        assert!(!scripts.garbled("She bows and says \"arigatou\", then ありがとう, smiling."), "a foreign word");
+        assert!(!scripts.garbled("Rain on the awnings."));
+        assert!(!Scripts::default().garbled(arabic), "a story with no letters yet knows no script");
+        let mut speak = call(
+            SPEAK,
+            &json!({"scene": arabic, "messages": [
+                {"character": "Mira", "text": "Hello."},
+                {"character": "Mira", "action": arabic, "text": "Hm."}
+            ]}),
+        );
+        let note = drop_garbled(&mut speak, &scripts).expect("a note");
+        assert!(note.contains("scene was not set") && note.contains("messages were dropped"), "{note}");
+        let args: Value = serde_json::from_str(&speak.arguments).unwrap();
+        assert_eq!(args["scene"], "");
+        assert_eq!(args["messages"].as_array().map(Vec::len), Some(1));
+        let mut fine = call(SPEAK, &json!({"scene": "", "messages": [{"character": "Mira", "text": "Hello."}]}));
+        assert_eq!(drop_garbled(&mut fine, &scripts), None);
     }
 
     #[test]

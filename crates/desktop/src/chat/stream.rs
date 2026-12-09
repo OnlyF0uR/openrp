@@ -1202,6 +1202,10 @@ impl Chat {
                 let player = target.player.clone();
                 let Conversation { entries, cast, scene, memories, auto_rounds, repairing, .. } = target;
                 let was_repair = std::mem::take(repairing);
+                let said = entries.iter().filter(|e| e.message.role == Role::User).map(|e| e.message.content.as_str());
+                let people = cast.iter().flat_map(|m| [m.name.as_str(), m.description.as_str()]);
+                let player_text = player.iter().flat_map(|p| [p.name.as_str(), p.description.as_str()]);
+                let scripts = tools::Scripts::of(said.chain(people).chain(player_text));
                 let calls = &mut entries[index].message.tool_calls;
                 if let Some(reason) = &active.incomplete {
                     // Arguments cut off mid-way may be wrong: nothing runs.
@@ -1218,11 +1222,20 @@ impl Chat {
                     entries.push(Entry::new(note_id, message));
                 } else {
                     let (cast_before, scene_before, known) = (cast.clone(), scene.clone(), memories.len());
+                    // What is garbled never runs: small models sometimes drift into
+                    // a script the story never uses.
+                    let garbled: Vec<Option<String>> =
+                        calls.iter_mut().map(|r| tools::drop_garbled(&mut r.call, &scripts)).collect();
                     // New characters first, so they can speak in the reply that made them.
                     for creating in [true, false] {
                         for result in calls.iter_mut().filter(|r| (r.call.name == tools::CREATE_CHARACTER) == creating)
                         {
                             result.output = tools::run(&mut result.call, cast, scene, memories, player.as_ref());
+                        }
+                    }
+                    for (result, note) in calls.iter_mut().zip(garbled) {
+                        if let Some(note) = note {
+                            result.output = format!("{} {note}", result.output);
                         }
                     }
                     // Kept so deleting or regenerating the reply can undo it.
