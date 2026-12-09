@@ -112,8 +112,9 @@ const ROLEPLAY: &str = "You play every character in an interactive roleplay stor
     - Every character is one named individual: never a group, institution, object or narrator. A group acts through one \
     member: a cast member who fits, or one newcomer.\n\
     - A role or description the user uses (\"the captain\", \"your sister\") means the cast member it fits: use their cast name.\n\
-    - Add a newcomer only when the user refers to someone no cast member fits, or no one is in the scene. Put them in speak's \
-    introduce with a personal name that fits the world (never \"Guard\" or \"Stranger\") and a description.\n\
+    - When the user brings in someone no cast member fits (by name, or by role: \"the bartender\", \"my contact\"), or no one \
+    is in the scene, add them: put them in speak's introduce with a personal name that fits the world (never \"Guard\" or \
+    \"Stranger\") and a description, and let them act. Never leave out someone the user calls on.\n\
     - Use create_character only for someone the user refers to who does not act this turn.\n\
     - When a cast member changes for good (real name revealed, new role or appearance), call update_character.\n\n\
     State:\n\
@@ -173,6 +174,11 @@ const STORY_TURN: &str = "Now answer the user's latest message with a speak call
 /// Follows the user's character in a story's prompt; `{user}` is their name.
 const PLAYED_BY_USER: &str = "{user} is played by the user alone: never write what {user} says, does, thinks or decides, \
     not even inside another character's action. Never put {user} in speak's messages.";
+/// Names in the user's latest message of people not in the cast, filled
+/// into `{names}`: a nudge to cast them, which small models need.
+const NEWCOMERS: &str = "The user's latest message names {names}, not in the cast. Whoever of them is a person who is here \
+    or arrives now: put them in this speak call's introduce, with a description, and let them act. Ignore names of places \
+    and things.";
 /// Opens the memories section of the story state.
 const MEMORIES: &str = "Facts from earlier in the story. When a later turn contradicts one, the turn wins.";
 /// Opens the direction section of the story state.
@@ -352,7 +358,7 @@ pub(super) fn lore_start(entries: &[Entry]) -> usize {
 /// `note`, which weigh most there, near the end; then, last, one line on
 /// what to do now that leaves the `player` (their name) to the user.
 pub(super) fn story_state(
-    player: Option<&str>,
+    (player, newcomers): (Option<&str>, &[String]),
     cast: &[CastMember],
     lore: &[String],
     memories: &[String],
@@ -386,6 +392,9 @@ pub(super) fn story_state(
         }
     }
     let _ = write!(state, "{}", direction_section((direction, note), false));
+    if !newcomers.is_empty() {
+        let _ = write!(state, "\n\n# Someone new\n\n{}", NEWCOMERS.replace("{names}", &newcomers.join(", ")));
+    }
     let _ = write!(state, "\n\n{}", STORY_TURN.replace("{user}", player.unwrap_or("the user's character")));
     state
 }
@@ -1526,7 +1535,7 @@ mod tests {
             lore_in_play(&world_lore, std::slice::from_ref(&mira), "Gale: Two ALES at the lantern, please.", "Gale");
         assert_eq!(found, ["The Lantern is Gale's inn.", "Mira brews her own ale."]);
         assert!(lore_in_play(&world_lore, &[], "Nothing here.", "Gale").is_empty());
-        let state = story_state(None, &[], &found, &[], "", (Direction::default(), ""));
+        let state = story_state((None, &[]), &[], &found, &[], "", (Direction::default(), ""));
         assert!(state.contains(&format!("# Lore\n\n{LORE}\n\nThe Lantern is Gale's inn.")));
 
         // A story opened by a greeting starts with the user, for providers that need it.
@@ -1562,14 +1571,14 @@ mod tests {
     #[test]
     fn the_story_state_rides_on_the_latest_message() {
         let member = |name: &str, present: bool| CastMember { name: name.into(), present, ..CastMember::default() };
-        let nobody = story_state(None, &[member("Peeta", false)], &[], &[], "", (Direction::default(), ""));
+        let nobody = story_state((None, &[]), &[member("Peeta", false)], &[], &[], "", (Direction::default(), ""));
         assert!(
             nobody.starts_with(STATE) && nobody.contains(NOBODY_HERE) && nobody.contains(&format!("{ELSEWHERE} Peeta"))
         );
         assert!(nobody.contains("Not set yet"), "the model is asked to set the scene");
         let memories = ["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
         let full = story_state(
-            Some("Gale"),
+            (Some("Gale"), &[]),
             &[member("Katniss", true), member("Rue", true)],
             &[],
             &memories,
@@ -1585,14 +1594,18 @@ mod tests {
             turn.contains("Never write what Gale says")
                 && nobody.ends_with("stop where the user's character can respond.")
         );
+        // Names the user brought in who are not cast come just before what to do now.
+        let named = story_state((Some("Gale"), &["Cato".to_owned()]), &[], &[], &[], "", (Direction::default(), ""));
+        let (new, last) = (named.find("# Someone new").expect("a section"), named.rfind(&turn).expect("the turn"));
+        assert!(new < last && named.contains("names Cato, not in the cast"), "{named}");
         // Creativity and length come before the note; at their defaults they say nothing.
         let wild = Direction { creativity: Creativity::Wild, length: Length::Short };
-        let directed = story_state(None, &[], &[], &[], "", (wild, "Slow burn."));
+        let directed = story_state((None, &[]), &[], &[], &[], "", (wild, "Slow burn."));
         let direction = directed.split("# Direction").nth(1).expect("a direction section");
         let (bold, short, note) =
             (direction.find("Go wild"), direction.find("Keep replies short"), direction.find("Slow burn."));
         assert!(bold < short && short < note && bold.is_some(), "{direction}");
-        assert!(!story_state(None, &[], &[], &[], "", (Direction::default(), " ")).contains("# Direction"));
+        assert!(!story_state((None, &[]), &[], &[], &[], "", (Direction::default(), " ")).contains("# Direction"));
         assert_eq!((temperature(Creativity::Balanced), temperature(Creativity::Grounded)), (None, Some(0.6)));
 
         // After the prompt, or after the result of the last call.

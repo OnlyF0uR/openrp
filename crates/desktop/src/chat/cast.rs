@@ -187,8 +187,13 @@ impl Chat {
             let direction = (conversation.direction, conversation.note.as_str());
             return Some(super::stream::chat_state(&partner.name, &lore, &conversation.memories, direction));
         }
+        // Whom the user's latest message names who is not cast yet.
+        let said = conversation.entries.iter().rev().find(|e| e.message.role == Role::User && !e.message.failed);
+        let newcomers = said.map_or_else(Vec::new, |e| {
+            super::names::unknown(&e.message.content, &conversation.cast, conversation.player.as_ref())
+        });
         Some(super::stream::story_state(
-            conversation.player.as_ref().map(|p| p.name.as_str()),
+            (conversation.player.as_ref().map(|p| p.name.as_str()), &newcomers),
             &conversation.cast,
             &lore,
             &conversation.memories,

@@ -141,6 +141,177 @@ fn find(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who>
     }
 }
 
+/// Words that start sentences or address people without being names:
+/// never taken for someone new.
+const NOT_NAMES: &[&str] = &[
+    "i",
+    "i'm",
+    "i'll",
+    "i'd",
+    "i've",
+    "me",
+    "my",
+    "we",
+    "us",
+    "our",
+    "you",
+    "your",
+    "he",
+    "him",
+    "his",
+    "she",
+    "her",
+    "they",
+    "them",
+    "their",
+    "it",
+    "its",
+    "this",
+    "that",
+    "these",
+    "those",
+    "there",
+    "here",
+    "then",
+    "now",
+    "when",
+    "while",
+    "after",
+    "before",
+    "as",
+    "at",
+    "in",
+    "on",
+    "of",
+    "to",
+    "for",
+    "with",
+    "by",
+    "from",
+    "into",
+    "and",
+    "but",
+    "or",
+    "so",
+    "if",
+    "not",
+    "no",
+    "yes",
+    "yeah",
+    "ok",
+    "okay",
+    "oh",
+    "ah",
+    "hey",
+    "hi",
+    "hello",
+    "well",
+    "what",
+    "who",
+    "why",
+    "how",
+    "where",
+    "which",
+    "maybe",
+    "please",
+    "thanks",
+    "sure",
+    "just",
+    "still",
+    "also",
+    "again",
+    "suddenly",
+    "meanwhile",
+    "later",
+    "soon",
+    "look",
+    "listen",
+    "come",
+    "let",
+    "let's",
+    "go",
+    "don't",
+    "can't",
+    "won't",
+    "is",
+    "are",
+    "was",
+    "do",
+    "did",
+    "ooc",
+];
+/// Titles that come before a name and say nothing of who it is.
+const TITLES: &[&str] = &[
+    "mr",
+    "mrs",
+    "ms",
+    "miss",
+    "sir",
+    "madam",
+    "lady",
+    "lord",
+    "master",
+    "doctor",
+    "dr",
+    "captain",
+    "general",
+    "admiral",
+    "commander",
+    "senator",
+    "chancellor",
+    "king",
+    "queen",
+    "prince",
+    "princess",
+    "professor",
+    "officer",
+    "agent",
+    "detective",
+    "sergeant",
+];
+
+/// The names in `text` (the user's message) of people who are not in the
+/// story: runs of capitalised words, without the words that start
+/// sentences and the titles before names, that mean no one in the `cast`
+/// or the `player`. A word that means someone already (the "Kenobi" of
+/// "General Kenobi") makes its run theirs. At most four, as written.
+#[must_use]
+pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<String> {
+    let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase) && w.chars().any(char::is_lowercase);
+    let plain = |w: &str| {
+        let folded = fold(w);
+        folded.is_empty() || NOT_NAMES.contains(&folded.as_str()) || FILLER.contains(&folded.as_str())
+    };
+    let title = |w: &str| TITLES.contains(&fold(w).as_str());
+    let mut found: Vec<String> = Vec::new();
+    let mut run: Vec<&str> = Vec::new();
+    let mut flush = |run: &mut Vec<&str>| {
+        let words: Vec<&str> = run.drain(..).skip_while(|w| plain(w) || title(w)).collect();
+        let name = words.join(" ");
+        let known =
+            || resolve(cast, player, &name).is_some() || words.iter().any(|w| resolve(cast, player, w).is_some());
+        if !words.is_empty() && !known() && !found.iter().any(|f| same(f, &name)) && found.len() < 4 {
+            found.push(name);
+        }
+    };
+    for raw in text.split(|c: char| c.is_whitespace()) {
+        // Punctuation around a word ends a run after it (or before it).
+        let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
+        let opens = raw.starts_with(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
+        if opens || word.is_empty() || !capital(word) || (plain(word) && run.is_empty()) {
+            flush(&mut run);
+        }
+        if !word.is_empty() && capital(word) && !(plain(word) && run.is_empty()) {
+            run.push(word);
+        }
+        if raw.ends_with(|c: char| !c.is_alphanumeric()) {
+            flush(&mut run);
+        }
+    }
+    flush(&mut run);
+    found
+}
+
 /// The cast member `name` means, if it means one.
 #[must_use]
 pub fn member(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<usize> {
@@ -193,6 +364,21 @@ mod tests {
         assert_eq!(who("파트"), None, "a name wholly in another script is someone else");
         let named = self::cast(&[("Player", &[])]);
         assert_eq!(resolve(&named, None, "player"), Some(Who::Member(0)), "a real name wins");
+    }
+
+    #[test]
+    fn new_names_are_found_in_a_message() {
+        let cast = cast(&[("Obi-Wan Kenobi", &[]), ("Lyra Avenor", &[])]);
+        let player = Player { name: "Aixios Avenor".into(), ..Player::default() };
+        let new = |text: &str| unknown(text, &cast, Some(&player));
+        assert_eq!(new("I wave Mon Mothma over to our table."), ["Mon Mothma"]);
+        assert_eq!(new("Then Ahsoka walks in, and General Kenobi nods."), ["Ahsoka"], "a known surname");
+        assert_eq!(new("\"Lyra, call Senator Bel Iblis.\" I sit down."), ["Bel Iblis"], "a title is not the name");
+        assert!(new("I look at you. She smiles. Okay then.").is_empty(), "sentence openers");
+        assert!(new("Aixios grins at Lyra.").is_empty(), "the player and the cast");
+        assert!(new("we go to the market").is_empty());
+        assert_eq!(new("A B C D E F").len(), 0, "single capitals are not names");
+        assert_eq!(new("Ann, Bo, Cy, Dee and Eve arrive.").len(), 4, "at most four");
     }
 
     #[test]

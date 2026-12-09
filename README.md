@@ -112,7 +112,9 @@ cargo clippy --workspace --all-targets
   portrait of whoever is speaking glows; a scene change shows as a centred scene card, and an
   arrival or departure as a small note between them. Newcomers come in only when your message
   refers to someone not cast yet, or when nobody is in the scene (then the one character the
-  moment needs); they are introduced in the same `speak` call, each with a description. Every
+  moment needs); they are introduced in the same `speak` call, each with a description. Names
+  in your message of people not in the cast are pointed out to the model, last in the story
+  state, so small models (Gemini Flash Lite) bring them in too. Every
   character is one person with a personal name ("Bram Holloway", never "Bartender" or "Guard
   2"): "the captain" or "your sister" means the cast member who fits, and a group or institution
   ("the guards", "the government") speaks through one person who stands for it. No

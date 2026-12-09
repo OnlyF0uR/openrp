@@ -80,7 +80,7 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                     },
                     "introduce": {
                         "type": "array",
-                        "description": "Newcomers who act in messages and are not in the cast yet, each described. Usually empty.",
+                        "description": "Newcomers who act in messages and are not in the cast yet, each described: anyone the user brings in whom no cast member fits. Empty when no one new acts.",
                         "items": {
                             "type": "object",
                             "properties": {
