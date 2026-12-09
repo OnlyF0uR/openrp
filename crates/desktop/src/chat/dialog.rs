@@ -16,6 +16,7 @@ use winit::window::CursorIcon;
 use super::{Chat, Load, Menu, Reasoning, model_name, names, tools, usable};
 use crate::app::Action;
 use crate::color::{ColorPicker, Pick, color_button};
+use crate::editor::Editor;
 use crate::form::{FIELD_PAD, Fields};
 use crate::library::{Kind, Record, name_editor, portrait, text_editor};
 use crate::paint::{Painter, Rect, fade, mix};
@@ -178,6 +179,38 @@ pub(super) enum Subject {
     Memory,
 }
 
+/// Memories from this many on get a search field.
+const SEARCH_FROM: usize = 4;
+
+/// Where `query` occurs in `text`, ignoring case: byte ranges of `text`,
+/// in order, not overlapping. Empty for an empty query.
+fn occurrences(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    if query.is_empty() {
+        return found;
+    }
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let mut from = 0;
+    for (start, _) in text.char_indices() {
+        if start < from {
+            continue;
+        }
+        let mut end = start;
+        let mut rest = text[start..].chars();
+        let whole = query.chars().all(|q| {
+            rest.next().is_some_and(|c| {
+                end += c.len_utf8();
+                same(c, q)
+            })
+        });
+        if whole {
+            found.push(start..end);
+            from = end;
+        }
+    }
+    found
+}
+
 /// The memories typed in `fields`, one per field: on one line, list marks
 /// dropped, empty ones left out.
 fn memories(fields: &Fields) -> Vec<String> {
@@ -224,6 +257,9 @@ pub(super) struct CharacterForm {
     pick_error: Option<String>,
     /// The direction form's model and effort, as picked so far.
     story_model: Option<(String, Reasoning)>,
+    /// The memories dialog's search: which memories are listed. It has
+    /// the keys unless it is idle.
+    search: Fields,
 }
 
 impl CharacterForm {
@@ -242,6 +278,9 @@ impl CharacterForm {
         if let Some(picker) = &mut self.picker {
             let pick = picker.insert(text);
             self.picked(pick);
+        } else if !self.search.idle() {
+            self.search.insert(text);
+            self.scroll = 0.0;
         } else {
             self.fields.insert(text);
         }
@@ -261,7 +300,31 @@ impl CharacterForm {
             picking: false,
             pick_error: None,
             story_model: None,
+            search: {
+                let mut search = Fields::new([Editor::restricted(120, |c| !c.is_control())], [false]);
+                search.set_idle(true);
+                search
+            },
         }
+    }
+
+    /// The memories the search lists: every one, or those mentioning it.
+    fn listed(&self) -> Vec<usize> {
+        let query = self.search.text(0).trim();
+        (0..self.fields.count())
+            .filter(|&k| query.is_empty() || !occurrences(self.fields.text(k), query).is_empty())
+            .collect()
+    }
+
+    /// Gives the keys to the search (`true`) or the memories.
+    fn searching(&mut self, search: bool) {
+        self.search.set_idle(!search);
+        self.fields.set_idle(search);
+    }
+
+    /// The caret of the field that has the keys.
+    pub(super) fn caret(&self) -> Option<Rect> {
+        if self.search.idle() { self.fields.caret() } else { self.search.caret() }
     }
 
     /// The image picker closed: `Ok(Some(name))` is a portrait copied in.
@@ -435,8 +498,12 @@ impl Chat {
             memories.push(String::new());
         }
         self.menu = None;
+        let long = memories.len() >= SEARCH_FROM;
         let fields = Fields::multiline(&memories);
-        self.character_form = Some(CharacterForm::new(self.current, fields, Subject::Memory, true));
+        let mut form = CharacterForm::new(self.current, fields, Subject::Memory, true);
+        // A long list opens on its search: finding one is what it is opened for.
+        form.searching(long);
+        self.character_form = Some(form);
     }
 
     /// Whether someone in the story other than `subject` is called `name`:
@@ -641,6 +708,39 @@ impl Chat {
             return true;
         }
         let single = form.subject.single();
+        if form.subject == Subject::Memory && !submits {
+            let find = primary && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("f"));
+            let query = !form.search.text(0).is_empty();
+            match &event.logical_key {
+                // Cmd/Ctrl+F searches, Esc clears the search before it closes.
+                _ if find => {
+                    form.searching(true);
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) if query => {
+                    form.search.replace(0, "");
+                    form.searching(true);
+                    return true;
+                }
+                // Enter or Down goes to the first memory found.
+                Key::Named(NamedKey::Enter | NamedKey::ArrowDown) if !form.search.idle() => {
+                    if let Some(&first) = form.listed().first() {
+                        form.searching(false);
+                        form.fields.focus(first);
+                    }
+                    return true;
+                }
+                Key::Named(NamedKey::Escape) => {}
+                _ if !form.search.idle() => {
+                    form.search.key(event, mods, cb);
+                    form.scroll = 0.0;
+                    return true;
+                }
+                // A memory added while searching would hide: the search goes.
+                Key::Named(NamedKey::Enter) if query => form.search.replace(0, ""),
+                _ => {}
+            }
+        }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) if form.editing => self.character_form = None,
             Key::Named(NamedKey::Enter) if primary => self.submit_form(actions),
@@ -1050,6 +1150,9 @@ impl Chat {
         let inner = width - 48.0;
         let field_w = inner - REMOVE - 8.0;
         let saved = memories(&form.fields).len();
+        let query = form.search.text(0).trim().to_owned();
+        let listed = form.listed();
+        let search_h = if saved >= SEARCH_FROM || !query.is_empty() { 38.0 + 12.0 } else { 0.0 };
         let note = p.layout(
             "What this story must not forget. The AI adds to these as things happen and reads them before every reply, even after \
              the conversation is summarised.",
@@ -1057,12 +1160,12 @@ impl Chat {
             Some(inner),
         );
         let note_h = note.height() + 16.0;
-        // Each memory's field, laid out to know the list's height.
-        let layouts: Vec<_> = (0..form.fields.count()).map(|i| form.fields.layout(p, i, field_w)).collect();
+        // Each listed memory's field, laid out to know the list's height.
+        let layouts: Vec<_> = listed.iter().map(|&i| form.fields.layout(p, i, field_w)).collect();
         let heights: Vec<f32> = layouts.iter().map(|l| l.height() + 2.0 * FIELD_PAD.1).collect();
         let content_h = heights.iter().sum::<f32>() + MEMORY_GAP * heights.len().saturating_sub(1) as f32;
-        // Title, note, the add button and the footer around the list.
-        let chrome = 24.0 + 30.0 + note_h + 12.0 + 30.0 + 24.0 + 34.0 + 24.0;
+        // Title, note, search, the add button and the footer around the list.
+        let chrome = 24.0 + 30.0 + note_h + search_h + 12.0 + 30.0 + 24.0 + 34.0 + 24.0;
         let list_h = content_h.min((area.h - 32.0 - chrome).max(48.0));
         let height = chrome + list_h;
         let appear = ui.appear(id(("modal", "dialog")));
@@ -1089,6 +1192,21 @@ impl Chat {
         y += 30.0;
         p.text(&note, x, y + 6.0, t.text_muted);
         y += note_h;
+        if search_h > 0.0 {
+            let field = Rect::new(x, y, inner, 38.0);
+            let layout = form.search.layout(p, 0, inner);
+            let was_idle = form.search.idle();
+            form.search.draw(0, p, ui, field, layout, "Search memories", true);
+            if was_idle && !form.search.idle() {
+                form.searching(true);
+            }
+            if !query.is_empty() {
+                let found = p.layout(&format!("{} of {saved}", listed.len()), theme::SMALL, None);
+                let at = field.right() - FIELD_PAD.0 - found.width();
+                p.text(&found, at, field.y + (field.h - found.height()) * 0.5, t.text_faint);
+            }
+            y += search_h;
+        }
 
         // The list, scrolled; a field added just now is scrolled into view.
         let list = Rect::new(x, y, inner, list_h);
@@ -1100,18 +1218,38 @@ impl Chat {
         let clip = p.push_clip(Rect::new(list.x - 2.0, list.y, list.w + 4.0, list.h));
         let mut row_y = list.y - form.scroll;
         let mut remove = None;
-        for (index, layout) in layouts.into_iter().enumerate() {
-            let field = Rect::new(x, row_y, field_w, heights[index]);
-            row_y += heights[index] + MEMORY_GAP;
+        let was_idle = form.fields.idle();
+        for (row, (&index, layout)) in listed.iter().zip(layouts).enumerate() {
+            let field = Rect::new(x, row_y, field_w, heights[row]);
+            row_y += heights[row] + MEMORY_GAP;
             if field.bottom() < list.y || field.y > list.bottom() {
                 continue;
             }
+            // What the search found, marked over the text.
+            let line_h = layout.line_height();
+            let marks: Vec<Rect> = occurrences(form.fields.text(index), &query)
+                .into_iter()
+                .flat_map(|found| layout.selection_spans(found.start, found.end, false).collect::<Vec<_>>())
+                .map(|(x0, x1, top)| {
+                    Rect::new(field.x + FIELD_PAD.0 + x0, field.y + FIELD_PAD.1 + top, x1 - x0, line_h)
+                })
+                .collect();
             form.fields.draw(index, p, ui, field, layout, "e.g. Katniss promised Prim she would come home.", in_list);
+            for mark in marks {
+                p.rect(mark, fade(t.accent, 0.28), 3.0);
+            }
             let cross =
-                Rect::new(field.right() + 8.0, field.y + (heights[index].min(40.0) - REMOVE) * 0.5, REMOVE, REMOVE);
+                Rect::new(field.right() + 8.0, field.y + (heights[row].min(40.0) - REMOVE) * 0.5, REMOVE, REMOVE);
             if button(p, ui, cross, "×", ButtonStyle::Ghost, in_list) {
                 remove = Some(index);
             }
+        }
+        if listed.is_empty() {
+            let nothing = p.layout(&format!("No memory mentions “{query}”."), theme::SMALL, Some(inner));
+            p.text(&nothing, x, list.y + 14.0, t.text_faint);
+        }
+        if was_idle && !form.fields.idle() {
+            form.searching(false);
         }
         p.set_clip(clip);
         if let Some(index) = remove {
@@ -1119,13 +1257,17 @@ impl Chat {
         }
         y += list_h + 12.0;
         if button(p, ui, Rect::new(x - 8.0, y, 132.0, 30.0), "+ Add memory", ButtonStyle::Ghost, true) {
+            // A new memory matches no search: it would hide.
+            form.search.replace(0, "");
+            form.searching(false);
             form.fields.push("");
             form.scroll = f32::MAX;
         }
         y += 30.0 + 24.0;
 
         let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
-        let tip = p.layout(&format!("Enter adds a memory, {shortcut} saves"), theme::TINY, None);
+        let find = if cfg!(target_os = "macos") { "Cmd+F" } else { "Ctrl+F" };
+        let tip = p.layout(&format!("Enter adds a memory, {find} searches, {shortcut} saves"), theme::TINY, None);
         p.text(&tip, x, y + (34.0 - tip.height()) * 0.5, t.text_faint);
         let save = Rect::new(x + inner - 120.0, y, 120.0, 34.0);
         let cancelled = button(p, ui, Rect::new(save.x - 98.0, y, 90.0, 34.0), "Cancel", ButtonStyle::Ghost, true);
@@ -1400,6 +1542,46 @@ mod tests {
         let Some(Action::GenerateCharacter(job)) = actions.pop() else { panic!("not generated") };
         chat.character_generated(job.conversation, job.request, Ok(None));
         assert!(matches!(&chat.character_form().unwrap().subject, Subject::Generate { request: None, error: Some(_) }));
+    }
+
+    #[test]
+    fn memories_are_found_by_a_search() {
+        assert_eq!(occurrences("Lyra owes LYRA's brother", "lyra"), [0..4, 10..14]);
+        assert_eq!(occurrences("Zoë and zoË", "ZOË"), [0..4, 9..13], "case beyond ASCII");
+        assert!(occurrences("Anything", "").is_empty());
+        assert!(occurrences("ab", "abc").is_empty(), "never past the end");
+
+        let mut chat = Chat::new(None, Reasoning::Auto, Vec::new());
+        chat.play("w".into());
+        chat.current().memories = vec![
+            "Lyra owes Anakin.".into(),
+            "The ship is blacked out.".into(),
+            "Anakin hates sand.".into(),
+            "Four.".into(),
+        ];
+        chat.edit_memories();
+        let form = chat.character_form().unwrap();
+        assert!(!form.search.idle(), "a long list opens on its search");
+        form.insert("anakin");
+        assert_eq!(form.listed(), [0, 2]);
+        form.search.replace(0, "nobody");
+        assert!(form.listed().is_empty());
+        form.search.replace(0, "sand");
+        // Enter goes to the first memory found, where × or editing works.
+        let enter = |chat: &mut Chat| {
+            let form = chat.character_form().unwrap();
+            if let Some(&first) = form.listed().first() {
+                form.searching(false);
+                form.fields.focus(first);
+            }
+        };
+        enter(&mut chat);
+        let form = chat.character_form().unwrap();
+        assert_eq!((form.search.idle(), form.fields.focused()), (true, 2));
+        form.fields.remove(2);
+        let mut actions = Vec::new();
+        chat.submit_form(&mut actions);
+        assert_eq!(chat.current().memories, ["Lyra owes Anakin.", "The ship is blacked out.", "Four."]);
     }
 
     #[test]

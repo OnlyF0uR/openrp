@@ -58,6 +58,19 @@ fn snapshots() {
         spotlight.open_spotlight();
         let mut dialog = story(&dir);
         dialog.edit_scene();
+        // The memories, searched.
+        let mut recall = story(&dir);
+        recall.current().memories = vec![
+            "Mira owes the harbourmaster for the lantern oil.".into(),
+            "Wren carries a letter sealed with a heron.".into(),
+            "Tobin lost a duel to the heron's courier, years ago.".into(),
+            "The market closes when the bells ring twice.".into(),
+            "Oren suspects Mira of smuggling.".into(),
+        ];
+        recall.edit_memories();
+        if let Some(form) = recall.character_form() {
+            form.insert("heron");
+        }
         let mut direction = story(&dir);
         direction.edit_direction();
         // A chat's direction leads to who the user is.
@@ -98,6 +111,7 @@ fn snapshots() {
             ("picker", picker),
             ("spotlight", spotlight),
             ("dialog", dialog),
+            ("memories", recall),
             ("direction", direction),
             ("steer", steer),
             ("form", form),

@@ -31,6 +31,9 @@ pub struct Fields {
     layouts: Vec<Option<(TextLayout, (f32, f32))>>,
     /// The focused field's caret, for placing the input method's window.
     caret: Option<Rect>,
+    /// Another group of fields has the keys: none of these shows focus
+    /// until it is clicked.
+    idle: bool,
 }
 
 impl Fields {
@@ -45,6 +48,7 @@ impl Fields {
             selecting: None,
             layouts: vec![None; N],
             caret: None,
+            idle: false,
         }
     }
 
@@ -60,7 +64,15 @@ impl Fields {
             })
             .collect();
         let n = editors.len();
-        Self { editors, multiline: vec![true; n], focus: 0, selecting: None, layouts: vec![None; n], caret: None }
+        Self {
+            editors,
+            multiline: vec![true; n],
+            focus: 0,
+            selecting: None,
+            layouts: vec![None; n],
+            caret: None,
+            idle: false,
+        }
     }
 
     /// How many fields there are.
@@ -120,6 +132,21 @@ impl Fields {
         let mut editor = Editor::default();
         editor.insert(text);
         self.editors[index] = editor;
+    }
+
+    /// Whether another group of fields has the keys (see [`Self::set_idle`]).
+    #[must_use]
+    pub fn idle(&self) -> bool {
+        self.idle
+    }
+
+    /// Hands the keys to another group of fields (`true`), or takes them
+    /// back. A click on one of these fields takes them back too.
+    pub fn set_idle(&mut self, idle: bool) {
+        self.idle = idle;
+        if idle {
+            self.caret = None;
+        }
     }
 
     /// The focused field.
@@ -224,6 +251,7 @@ impl Fields {
             ui.cursor = CursorIcon::Text;
             if ui.pressed {
                 self.focus = index;
+                self.idle = false;
                 self.selecting = Some(index);
                 let byte = byte_at(ui);
                 let editor = &mut self.editors[index];
@@ -243,7 +271,7 @@ impl Fields {
             }
         }
 
-        let focused = self.focus == index;
+        let focused = !self.idle && self.focus == index;
         let focus = ui.anim(id(("field", rect.x.to_bits(), index)), f32::from(u8::from(focused)));
         p.bordered(rect, t.bg, theme::RADIUS_SM, 1.0, mix(t.border_strong, t.border_focus, focus));
         let editor = &self.editors[index];

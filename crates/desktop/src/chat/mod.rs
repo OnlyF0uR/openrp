@@ -1508,7 +1508,7 @@ impl Chat {
         match self.page {
             Page::Library(_) => self.library.caret(),
             Page::Chat => match (&self.character_form, &self.turn_edit) {
-                (Some(form), _) if form.conversation == self.current => form.fields.caret(),
+                (Some(form), _) if form.conversation == self.current => form.caret(),
                 (_, Some(edit)) if edit.conversation == self.current => edit.fields.caret(),
                 _ => self.caret_rect,
             },

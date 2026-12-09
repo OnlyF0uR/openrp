@@ -177,8 +177,8 @@ const PLAYED_BY_USER: &str = "{user} is played by the user alone: never write wh
 /// Names in the user's latest message of people not in the cast, filled
 /// into `{names}`: a nudge to cast them, which small models need.
 const NEWCOMERS: &str = "The user's latest message names {names}, not in the cast. Whoever of them is a person who is here \
-    or arrives now: put them in this speak call's introduce, with a description, and let them act. Ignore names of places \
-    and things.";
+    or arrives now: put them in this speak call's introduce, with a description, and let them act. One who is a cast \
+    member under another name is that member: never add anyone twice. Ignore names of places and things.";
 /// Opens the memories section of the story state.
 const MEMORIES: &str = "Facts from earlier in the story. When a later turn contradicts one, the turn wins.";
 /// Opens the direction section of the story state.

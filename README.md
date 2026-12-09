@@ -187,7 +187,10 @@ cargo clippy --workspace --all-targets
   changed relationships) with a `remember` tool, shown as a small note in the reply. They are
   sent with every request, so they survive summarising; **Memories** in the cast panel lists
   them in a dialog where each can be edited or removed (×), and new ones added (Enter or
-  **+ Add memory**). Regenerating or deleting the reply that remembered something forgets it
+  **+ Add memory**). With four or more it opens on a search: as you type, only the memories that
+  mention the words are listed, the matches highlighted and counted ("2 of 14"); Enter or ↓ jumps
+  into the first, so a faulty one is found and removed in a few keys (Ctrl/Cmd+F returns to the
+  search, Esc clears it). Regenerating or deleting the reply that remembered something forgets it
   again. Every 8 prompts a separate request reads the turns since the last time and revises the
   memories: it drops those the turns made outdated, merges related ones and adds what the story
   must not forget (Memory shows "…" while it works; it is billed with the next reply). One that fails or takes over three minutes leaves its turns for the next review.

@@ -5,7 +5,7 @@
 //! the user has since changed. A name therefore finds its character in three
 //! steps, the first that matches winning:
 //!
-//! 1. the same name, ignoring case, punctuation and spacing;
+//! 1. the same name, ignoring case, accents, punctuation and spacing;
 //! 2. a name the character went by before (their aliases);
 //! 3. a name whose words are all part of exactly one character's name (or
 //!    one of theirs all part of it), ignoring "the", "a" and "an". Two
@@ -25,12 +25,38 @@ const FILLER: [&str; 3] = ["the", "a", "an"];
 /// What models call the user's character when they write for them.
 const STAND_INS: [&str; 5] = ["you", "user", "player", "me", "the user"];
 
-/// `name` folded for comparing: lower case, letters and digits only, one
-/// space between words.
+/// A Latin letter without its accent: "Padme" is how people type Padmé.
+fn unaccent(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ĥ' | 'ħ' => 'h',
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
+        'ĵ' => 'j',
+        'ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' => 's',
+        'ţ' | 'ť' | 'ŧ' => 't',
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+        'ŵ' => 'w',
+        'ý' | 'ÿ' | 'ŷ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
+}
+
+/// `name` folded for comparing: lower case without accents, letters and
+/// digits only, one space between words.
 fn fold(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut space = false;
-    for c in name.chars().flat_map(char::to_lowercase) {
+    for c in name.chars().flat_map(char::to_lowercase).map(unaccent) {
         if c.is_alphanumeric() {
             if space && !out.is_empty() {
                 out.push(' ');
@@ -270,11 +296,28 @@ const TITLES: &[&str] = &[
     "sergeant",
 ];
 
+/// Whether `word` is part of the name, or a former name, of anyone in the
+/// story, however many: a name that could be theirs is never someone new.
+fn named(cast: &[CastMember], player: Option<&Player>, word: &str) -> bool {
+    let word = fold(word);
+    let names = cast.iter().map(|m| (&m.name, &m.aliases)).chain(player.map(|p| (&p.name, &p.aliases)));
+    !word.is_empty()
+        && names
+            .flat_map(|(own, aliases)| std::iter::once(own).chain(aliases))
+            .any(|n| words(&fold(n)).contains(&word.as_str()))
+}
+
+/// `word` without a possessive ending: "Lyra's" is Lyra.
+fn unpossessed(word: &str) -> &str {
+    ["'s", "’s", "'", "’"].iter().find_map(|end| word.strip_suffix(end)).unwrap_or(word)
+}
+
 /// The names in `text` (the user's message) of people who are not in the
 /// story: runs of capitalised words, without the words that start
 /// sentences and the titles before names, that mean no one in the `cast`
-/// or the `player`. A word that means someone already (the "Kenobi" of
-/// "General Kenobi") makes its run theirs. At most four, as written.
+/// or the `player`. A run with any word of anyone's name (the "Kenobi" of
+/// "General Kenobi", the "John" of two Johns) is theirs. At most four, as
+/// written.
 #[must_use]
 pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<String> {
     let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase) && w.chars().any(char::is_lowercase);
@@ -288,15 +331,15 @@ pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<
     let mut flush = |run: &mut Vec<&str>| {
         let words: Vec<&str> = run.drain(..).skip_while(|w| plain(w) || title(w)).collect();
         let name = words.join(" ");
-        let known =
-            || resolve(cast, player, &name).is_some() || words.iter().any(|w| resolve(cast, player, w).is_some());
+        let known = || resolve(cast, player, &name).is_some() || words.iter().any(|w| named(cast, player, w));
         if !words.is_empty() && !known() && !found.iter().any(|f| same(f, &name)) && found.len() < 4 {
             found.push(name);
         }
     };
     for raw in text.split(|c: char| c.is_whitespace()) {
         // Punctuation around a word ends a run after it (or before it).
-        let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
+        let word = unpossessed(raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’'))
+            .trim_matches(|c: char| !c.is_alphanumeric());
         let opens = raw.starts_with(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
         if opens || word.is_empty() || !capital(word) || (plain(word) && run.is_empty()) {
             flush(&mut run);
@@ -378,6 +421,12 @@ mod tests {
         assert!(new("Aixios grins at Lyra.").is_empty(), "the player and the cast");
         assert!(new("we go to the market").is_empty());
         assert_eq!(new("A B C D E F").len(), 0, "single capitals are not names");
+        assert!(new("I take Lyra's hand and Obi-Wan’s cloak.").is_empty(), "possessives");
+        assert!(new("Lyra and Obi-Wan look at me.").is_empty());
+        let cast = self::cast(&[("Padmé Amidala", &[]), ("John Smith", &[]), ("John Doe", &[])]);
+        let new = |text: &str| unknown(text, &cast, None);
+        assert!(new("I bow to Padme. John waves.").is_empty(), "no accent, and a name two people share");
+        assert_eq!(resolve(&cast, None, "Padme Amidala"), Some(Who::Member(0)), "accents never make a copy");
         assert_eq!(new("Ann, Bo, Cy, Dee and Eve arrive.").len(), 4, "at most four");
     }
 
