@@ -57,9 +57,17 @@ fn vs_main(@builtin(vertex_index) vertex: u32, inst: Instance) -> VertexOut {
     var pad = 0.0;
     if kind != 1.0 {
         // Snap shapes to the pixel grid so 1px borders stay crisp, and grow
-        // the quad to leave room for anti-aliasing and blur falloff.
+        // the quad to leave room for anti-aliasing and blur falloff. Both
+        // edges are snapped, not the origin and the size, so a shape ends on
+        // the pixel the clip (snapped alike) ends on: at a fractional scale a
+        // fade over a list's edge otherwise stops a row short of the cut,
+        // and that row shows through. A shape at least a pixel tall keeps a
+        // pixel, and a square stays square, so a portrait stays round.
+        let end = round(origin + size);
+        let least = min(round(size), vec2<f32>(1.0));
+        let square = size.x == size.y;
         origin = round(origin);
-        size = round(size);
+        size = select(max(end - origin, least), round(size), square);
         pad = inst.params.z * s + 1.0;
     }
     let p = origin - pad + corner * (size + 2.0 * pad);
@@ -74,7 +82,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, inst: Instance) -> VertexOut {
     out.color = inst.color;
     out.color2 = inst.color2;
     out.params = vec4<f32>(inst.params.xyz * s, kind);
-    out.clip = inst.clip * s;
+    // On the pixel grid, as shapes are: a pixel is inside or out for both.
+    out.clip = round(inst.clip * s);
     return out;
 }
 
