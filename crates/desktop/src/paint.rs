@@ -343,4 +343,54 @@ impl<'a> Painter<'a> {
         let y = rect.y + (rect.h - layout.height()) * 0.5;
         self.text(&layout, x, y, color);
     }
+
+    /// Draws a mark of a glyph or two (an initial, ✓, ×, ★) with its ink
+    /// centred in `rect`. [`Painter::label_centered`] centres the line box,
+    /// which puts a glyph's side bearings and a symbol's place on the line
+    /// into the sum, so a lone letter in a circle sits visibly off.
+    pub fn mark_centered(&mut self, text: &str, style: Style, rect: Rect, color: Color) {
+        let layout = self.layout(text, style, None);
+        let everywhere = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+        let mut ink: Option<[f32; 4]> = None;
+        let placed = layout.place(self.fonts, self.atlas, (0.0, 0.0), (Align::Left, 0.0), everywhere, |g| {
+            let [x, y, w, h] = g.rect;
+            ink =
+                Some(ink.map_or([x, y, x + w, y + h], |[x0, y0, x1, y1]| {
+                    [x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)]
+                }));
+        });
+        match ink.filter(|_| placed) {
+            Some(ink) => {
+                let (cx, cy) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+                let (x, y) = ink_origin(ink, (cx, cy), self.scale);
+                self.text(&layout, x, y, color);
+            }
+            // No ink (a space) or a full atlas: the line box will do.
+            None => self.label_centered(text, style, rect, color),
+        }
+    }
+}
+
+/// Where to draw a layout whose ink spans `[x0, y0, x1, y1]` (relative to
+/// its origin) so the ink's centre lands on `centre`, on the pixel grid the
+/// layout snaps its origin to at `scale`.
+fn ink_origin([x0, y0, x1, y1]: [f32; 4], (cx, cy): (f32, f32), scale: f32) -> (f32, f32) {
+    let snap = |v: f32| (v * scale).round() / scale;
+    (snap(cx - f32::midpoint(x0, x1)), snap(cy - f32::midpoint(y0, y1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mark_is_centred_on_its_ink() {
+        // Ink 3..13 wide and 4..20 tall, centred on (50, 30) at scale 1:
+        // its middle (8, 12) lands there.
+        assert_eq!(ink_origin([3.0, 4.0, 13.0, 20.0], (50.0, 30.0), 1.0), (42.0, 18.0));
+        // At 1.5 the origin lands on a physical pixel, within half of one.
+        let (x, y) = ink_origin([0.0, 0.0, 10.0, 10.0], (20.3, 20.3), 1.5);
+        assert!(((x * 1.5).fract()).abs() < 1e-4 && ((y * 1.5).fract()).abs() < 1e-4);
+        assert!((x + 5.0 - 20.3).abs() <= 0.5 / 1.5 && (y + 5.0 - 20.3).abs() <= 0.5 / 1.5);
+    }
 }

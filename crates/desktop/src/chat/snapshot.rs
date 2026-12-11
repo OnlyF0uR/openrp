@@ -23,6 +23,10 @@ use crate::ui::Ui;
 /// Logical size of every snapshot, drawn at a scale of one.
 const SIZE: (u32, u32) = (1440, 900);
 
+/// A fractional display scale (Windows' 125 %), at which shapes, clips and
+/// text fall between pixels: `story-125` is drawn at it.
+const FRACTIONAL: f32 = 1.25;
+
 #[test]
 #[ignore = "draws on the GPU; run by hand to look at the design"]
 fn snapshots() {
@@ -119,25 +123,33 @@ fn snapshots() {
             ("ooc", ooc),
         ];
         for (name, mut chat) in screens {
-            let pixels = frame(&mut gpu, &fonts, scheme, &mut |p, ui, view| {
+            let (pixels, size) = frame(&mut gpu, &fonts, scheme, 1.0, &mut |p, ui, view| {
                 chat.draw(p, ui, view, scheme, &mut Vec::new());
             });
-            write_png(&dir.join(format!("{name}-{}.png", scheme.key())), SIZE, &pixels);
+            write_png(&dir.join(format!("{name}-{}.png", scheme.key())), size, &pixels);
         }
+        let mut scaled = story(&dir);
+        let (pixels, size) = frame(&mut gpu, &fonts, scheme, FRACTIONAL, &mut |p, ui, view| {
+            scaled.draw(p, ui, view, scheme, &mut Vec::new());
+        });
+        write_png(&dir.join(format!("story-125-{}.png", scheme.key())), size, &pixels);
         let mut login = Login::new(None, "", vec!["https://api.anthropic.com/v1".into()]);
-        let pixels = frame(&mut gpu, &fonts, scheme, &mut |p, ui, view| login.draw(p, ui, view, &mut Vec::new()));
-        write_png(&dir.join(format!("login-{}.png", scheme.key())), SIZE, &pixels);
+        let (pixels, size) =
+            frame(&mut gpu, &fonts, scheme, 1.0, &mut |p, ui, view| login.draw(p, ui, view, &mut Vec::new()));
+        write_png(&dir.join(format!("login-{}.png", scheme.key())), size, &pixels);
     }
 }
 
-/// Draws a screen with `draw` until its pictures have decoded and its
-/// animations settled, then renders the last frame.
+/// Draws a screen with `draw` at `scale` until its pictures have decoded
+/// and its animations settled, then renders the last frame: its pixels and
+/// physical size.
 fn frame(
     gpu: &mut Offscreen,
     fonts: &Fonts,
     scheme: Scheme,
+    scale: f32,
     draw: &mut dyn FnMut(&mut Painter, &mut Ui, Rect),
-) -> Vec<u8> {
+) -> (Vec<u8>, (u32, u32)) {
     let (mut atlas, mut images) = (GlyphAtlas::default(), ImageAtlas::default());
     let mut ui = Ui::default();
     (ui.focused, ui.mouse) = (true, (-1.0, -1.0));
@@ -147,7 +159,7 @@ fn frame(
     for _ in 0..4 {
         // A long frame: every ease lands at once.
         ui.begin(1.0, 10.0);
-        let mut p = Painter::new(fonts, (&mut atlas, &mut images), &mut instances, 1.0, view, palette);
+        let mut p = Painter::new(fonts, (&mut atlas, &mut images), &mut instances, scale, view, palette);
         draw(&mut p, &mut ui, view);
         crate::titlebar::draw(&mut p, &mut ui, view, false);
         ui.end();
@@ -157,7 +169,9 @@ fn frame(
             images.insert(key, pixels);
         }
     }
-    gpu.render(SIZE, &instances, (&mut atlas.uploads, &mut images.uploads), 1.0, palette.bg)
+    let size = (SIZE.0 as f32 * scale).round() as u32;
+    let physical = (size, (SIZE.1 as f32 * scale).round() as u32);
+    (gpu.render(physical, &instances, (&mut atlas.uploads, &mut images.uploads), scale, palette.bg), physical)
 }
 
 /// A story two turns in: a world with a picture, a cast of three (one

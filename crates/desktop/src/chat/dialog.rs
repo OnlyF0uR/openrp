@@ -1314,7 +1314,7 @@ fn draw_photo(
     if !form.portrait.is_empty() {
         let on_cross = cross.contains(ui.mouse);
         p.rect(cross, fade(t.bg, if on_cross { 0.95 } else { 0.75 }), 8.0);
-        p.label_centered("×", theme::TINY, cross, if on_cross { t.text } else { t.text_muted });
+        p.mark_centered("×", theme::TINY, cross, if on_cross { t.text } else { t.text_muted });
         if on_cross {
             if ui.clicked(cross) {
                 form.portrait.clear();

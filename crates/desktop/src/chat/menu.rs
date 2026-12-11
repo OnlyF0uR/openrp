@@ -584,7 +584,7 @@ impl Chat {
                 p.text(&about, text_x, line_y + 1.0, t.text_faint);
             }
             if item.selected {
-                p.label_centered("✓", theme::LABEL, Rect::new(row.right() - 36.0, row.y, 24.0, row.h), t.accent);
+                p.mark_centered("✓", theme::LABEL, Rect::new(row.right() - 36.0, row.y, 24.0, row.h), t.accent);
             }
             if hovered {
                 ui.cursor = CursorIcon::Pointer;
@@ -709,7 +709,7 @@ impl Chat {
                 portrait(p, path.as_deref(), (&item.label, &item.color), face, FACE * 0.5);
             }
             if item.selected {
-                p.label_centered("✓", theme::SMALL, Rect::new(row.x + 4.0, row.y, 16.0, row.h), t.accent);
+                p.mark_centered("✓", theme::SMALL, Rect::new(row.x + 4.0, row.y, 16.0, row.h), t.accent);
             }
             let mut detail = p.layout(&item.detail, theme::SMALL, None);
             detail.truncate(p.fonts, (row.w * 0.5).max(60.0));

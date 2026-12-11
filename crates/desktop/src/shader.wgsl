@@ -55,20 +55,26 @@ fn vs_main(@builtin(vertex_index) vertex: u32, inst: Instance) -> VertexOut {
     var origin = inst.rect.xy * s;
     var size = inst.rect.zw * s;
     var pad = 0.0;
+    // A circle is left where it falls: it has no straight edge to keep
+    // crisp, and snapping a ring and the disc inside it apart, at a
+    // fractional scale, sets one a pixel off the other's centre (and the
+    // initial drawn on it). Anti-aliasing draws it true between pixels.
+    let circle = inst.rect.z == inst.rect.w && 2.0 * inst.params.x >= inst.rect.z - 0.01;
     if kind != 1.0 {
-        // Snap shapes to the pixel grid so 1px borders stay crisp, and grow
-        // the quad to leave room for anti-aliasing and blur falloff. Both
+        pad = inst.params.z * s + 1.0;
+    }
+    if kind != 1.0 && !circle {
+        // Snap shapes to the pixel grid so 1px borders stay crisp. Both
         // edges are snapped, not the origin and the size, so a shape ends on
         // the pixel the clip (snapped alike) ends on: at a fractional scale a
         // fade over a list's edge otherwise stops a row short of the cut,
         // and that row shows through. A shape at least a pixel tall keeps a
-        // pixel, and a square stays square, so a portrait stays round.
+        // pixel, and a square stays square.
         let end = round(origin + size);
         let least = min(round(size), vec2<f32>(1.0));
         let square = size.x == size.y;
         origin = round(origin);
         size = select(max(end - origin, least), round(size), square);
-        pad = inst.params.z * s + 1.0;
     }
     let p = origin - pad + corner * (size + 2.0 * pad);
 

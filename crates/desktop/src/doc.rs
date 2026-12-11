@@ -410,7 +410,7 @@ impl Doc {
                     let check = Rect::new(x, y + 4.0, 14.0, 14.0);
                     if *checked {
                         p.rect(check, t.accent, 3.0);
-                        p.label_centered("✓", Style::semibold(11.0), check, t.on_accent);
+                        p.mark_centered("✓", Style::semibold(11.0), check, t.on_accent);
                     } else {
                         p.bordered(check, [0.0; 4], 3.0, 1.5, t.border_strong);
                     }

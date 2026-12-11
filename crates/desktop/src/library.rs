@@ -1436,7 +1436,7 @@ impl LibraryView {
             if record.favorite || hovered {
                 p.rect(star_rect, if on_star { t.scrim } else { fade(t.scrim, 0.7) }, 15.0);
                 let color = if record.favorite { t.accent } else { fade(t.on_scrim, if on_star { 1.0 } else { 0.75 }) };
-                p.label_centered(if record.favorite { "★" } else { "☆" }, Style::regular(16.0), star_rect, color);
+                p.mark_centered(if record.favorite { "★" } else { "☆" }, Style::regular(16.0), star_rect, color);
                 if on_star {
                     ui.cursor = CursorIcon::Pointer;
                     if ui.clicked(star_rect) {
@@ -2073,7 +2073,7 @@ pub fn portrait(p: &mut Painter, path: Option<&str>, (name, color): (&str, &str)
     p.rect(rect, mix(p.theme.surface, ink, 0.2), radius);
     let initial: String = name.trim().chars().next().map(char::to_uppercase).into_iter().flatten().collect();
     let style = Style { font: FontId::SERIF_BOLD, ..Style::semibold(rect.h * 0.46) };
-    p.label_centered(if initial.is_empty() { "?" } else { &initial }, style, rect, ink);
+    p.mark_centered(if initial.is_empty() { "?" } else { &initial }, style, rect, ink);
 }
 
 /// The page's title bar over `area`, its title between `title_x` and

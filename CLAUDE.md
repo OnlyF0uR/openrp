@@ -32,6 +32,7 @@ The goal is an app that looks good, is elegant, and feels instant: modern, quiet
 - The story reads like a book: prose in Literata (`theme::PROSE`). Every character has a colour of their own (`theme::character_color`: the `#rrggbb` picked in `color.rs`, its lightness moved only as far as the scheme needs, `theme::legible`; or, when empty, an OKLCH hue from their name), on their name, portrait ring, bubble and initial.
 - On dark schemes the world's picture washes softly over the top of the story's canvas, fading into it (`Painter::backdrop` under a `Painter::gradient`); light schemes skip it, as a tint only muddies a light page. Scrolled lists fade out at their edges rather than being cut. What a live reply adds fades in (`Ui::appear`). Text over pictures sits on `Palette::scrim`.
 - Text never assumes a font covers it: layouts go through `Fonts::resolve`, which falls back to Twemoji and the system's CJK fonts.
+- Pixel grid (`shader.wgsl`): shapes snap both edges to whole pixels, and so does the clip, so a fade ends where its list is cut at any scale; circles are not snapped (a ring and its disc stay concentric), and a lone glyph (an initial, ✓, ×, ★) is centred on its ink (`Painter::mark_centered`), words on their line. `story-125` snapshots the story at 125 % to check this.
 - Glyphs and image thumbnails live in two 2048² atlases (`atlas.rs`, least recently drawn shelf evicted). Portraits are drawn with `library::portrait`, over `Painter::image`, which decodes on a worker on first use.
 
 ## Architecture rules
