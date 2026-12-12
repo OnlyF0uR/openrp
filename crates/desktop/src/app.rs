@@ -331,6 +331,9 @@ pub struct App {
     start: Instant,
     last_frame: Instant,
     config: Config,
+    /// The config file is there but could not be read: it is never saved
+    /// over, as it may hold keys.
+    config_unreadable: bool,
     /// The client for the provider in use.
     client: Client,
     /// Where sessions are saved; `None` when there is no home directory.
@@ -367,10 +370,22 @@ impl App {
     /// # Errors
     /// See [`StartupError`].
     pub fn new(event_loop: &ActiveEventLoop, proxy: EventLoopProxy<WorkerEvent>) -> Result<Self, StartupError> {
-        let config = Config::load().unwrap_or_else(|e| {
+        // What went wrong at start and the app can run without: said once it shows.
+        let mut problems = Vec::new();
+        let (config, malformed) = Config::load().unwrap_or_else(|e| {
             log::error(format!("ignoring unreadable config: {e}"));
-            Config::default()
+            problems.push(format!(
+                "Your settings (config.toml) could not be read: {e}. The defaults are used, and nothing is saved over the file."
+            ));
+            (Config::default(), None)
         });
+        let config_unreadable = !problems.is_empty();
+        if let Some(e) = malformed {
+            log::error(format!("ignoring a malformed config line: {e}"));
+            problems.push(format!(
+                "A line of config.toml could not be read ({e}). It is left as it is and its setting uses the default."
+            ));
+        }
         let scheme = Scheme::from_key(config.theme.as_deref());
         let zoom = config.zoom.as_deref().and_then(|z| z.parse().ok()).map_or(100, |z: u16| z.clamp(ZOOM.0, ZOOM.1));
         let ((width, height), maximized) = window_state(config.window.as_deref());
@@ -411,7 +426,10 @@ impl App {
         let client = client_for(&config);
         let connected = client.is_some();
         let sessions_dir = SessionStore::open()
-            .inspect_err(|e| log::error(format!("sessions will not be saved: {e}")))
+            .inspect_err(|e| {
+                log::error(format!("sessions will not be saved: {e}"));
+                problems.push(format!("Stories will not be saved: {e}"));
+            })
             .ok()
             .map(|store| store.dir().to_owned());
         let library = Library::worlds()
@@ -423,12 +441,16 @@ impl App {
                     portraits: Portraits::open()?,
                 })
             })
-            .inspect_err(|e| log::error(format!("worlds, characters and personas will not be saved: {e}")))
+            .inspect_err(|e| {
+                log::error(format!("worlds, characters and personas will not be saved: {e}"));
+                problems.push(format!("Worlds, characters and personas will not be saved: {e}"));
+            })
             .ok();
         let reporter = proxy.clone();
         let report = move |text: String| {
             let _ = reporter.send_event(WorkerEvent::Problem { text, folder: true });
         };
+        problems.into_iter().for_each(&report);
         let now = Instant::now();
         let mut app = Self {
             window,
@@ -449,6 +471,7 @@ impl App {
             last_frame: now,
             screen: Screen::Login(Box::new(Login::new(None, "", saved(&config)))),
             config,
+            config_unreadable,
             client: client.unwrap_or_default(),
             writer: Writer::start(sessions_dir.clone(), report),
             sessions_dir,
@@ -629,6 +652,9 @@ impl App {
     }
 
     fn save_config(&mut self) {
+        if self.config_unreadable {
+            return;
+        }
         self.writer.send(Job::SaveConfig(self.config.clone()));
     }
 

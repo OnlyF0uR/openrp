@@ -50,7 +50,7 @@ Everything lives in `~/.openrp/`: `config.toml`, `sessions/<id>.json` + `session
 
 - A session's `mode` is `story` (default: a world and a cast; without a world, a plain chat from before worlds) or `chat` (one character, `cast[0]`; the index keeps them as `partner` for the sidebar). `Conversation::roleplay()` means told through characters (bubbles), `is_story()` means the tool protocol.
 - Sessions, worlds, characters and personas carry a format `version`: bump it (and upgrade older files in `Session::upgrade`) when the meaning of a field changes. Files from a newer version are never saved over.
-- Unknown config lines are kept and written back. Old `token`/`provider` lines (a sign-in that is gone) are dropped.
+- Unknown config lines are kept and written back, and so is a malformed line of a known key (`Config::parse`: only its setting is lost, and the app says so). A config file that cannot be read at all is never saved over. Old `token`/`provider` lines (a sign-in that is gone) are dropped.
 - Another app also uses `~/.openrp/`: keep file names distinct from its.
 - A session stores copies of its cast; the prompt reads the world and its lore from the library at send time, and greetings come from the library character a member was cast from.
 - A record's `comment` is private: shown on cards and in pickers, never sent in a prompt or written into an exported card or story file.

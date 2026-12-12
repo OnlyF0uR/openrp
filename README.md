@@ -377,7 +377,8 @@ The first time the app starts, it asks for the provider's base URL and API key. 
 lives in `~/.openrp/`:
 
 - `config.toml`: the provider's base URL and key, the latest picked model and reasoning effort (for new stories), the background model, how reasoning shows, colour scheme, the window's
-  size and the zoom. Lines a newer version added are kept as they are.
+  size and the zoom. Lines a newer version added are kept as they are, and so is a line edited
+  by hand that cannot be read: only its setting falls back to the default, and the app says so.
 - `sessions/<id>.json`: one file per story or chat (`mode`: a chat's cast is the one character
   it is with), with its world, your character, its cast (copies),
   its scene, memories, model and effort, and direction (creativity, length, note), each reply's tool calls, and each reply's tokens and cost at the

@@ -113,11 +113,13 @@ impl Config {
         Ok(Self::dir()?.join(FILE_NAME))
     }
 
-    /// Loads the configuration, returning defaults if the file does not exist.
+    /// Loads the configuration, returning defaults if the file does not
+    /// exist, and the first line that could not be read (see
+    /// [`Config::parse`]).
     ///
     /// # Errors
-    /// I/O failures other than "not found", or a malformed file.
-    pub fn load() -> Result<Self> {
+    /// I/O failures other than "not found".
+    pub fn load() -> Result<(Self, Option<Error>)> {
         Self::load_from(&Self::path()?)
     }
 
@@ -125,10 +127,10 @@ impl Config {
     ///
     /// # Errors
     /// See [`Config::load`].
-    pub fn load_from(path: &Path) -> Result<Self> {
+    pub fn load_from(path: &Path) -> Result<(Self, Option<Error>)> {
         match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(text) => Ok(Self::parse(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Self::default(), None)),
             Err(e) => Err(e.into()),
         }
     }
@@ -167,13 +169,15 @@ impl Config {
         self.base_url = Some(base_url);
     }
 
-    /// Parses the flat TOML subset described in the module docs.
-    ///
-    /// # Errors
-    /// [`Error::Config`] pointing at the first malformed line holding a key
-    /// this build reads.
-    pub fn parse(text: &str) -> Result<Self> {
+    /// Parses the flat TOML subset described in the module docs. A malformed
+    /// line holding a key this build reads costs only its own setting: it is
+    /// kept as it is and written back, so a slip in a file edited by hand
+    /// never loses the rest (the saved keys) at the next save. The first
+    /// such line is returned as an [`Error::Config`].
+    #[must_use]
+    pub fn parse(text: &str) -> (Self, Option<Error>) {
         let mut config = Self::default();
+        let mut malformed = None;
         // Keys after a table header belong to that table: none are ours.
         let mut in_table = false;
         for (index, raw) in text.lines().enumerate() {
@@ -190,7 +194,14 @@ impl Config {
                 config.extra.push(raw.to_owned());
                 continue;
             };
-            let value = parse_string(rest.trim()).map_err(|message| Error::Config { line: index + 1, message })?;
+            let value = match parse_string(rest.trim()) {
+                Ok(value) => value,
+                Err(message) => {
+                    malformed.get_or_insert(Error::Config { line: index + 1, message });
+                    config.extra.push(raw.to_owned());
+                    continue;
+                }
+            };
             match key {
                 "base_url" => config.base_url = Some(value),
                 "api_key" => config.api_key = Some(value),
@@ -211,7 +222,7 @@ impl Config {
                 _ => {}
             }
         }
-        Ok(config)
+        (config, malformed)
     }
 
     /// Serializes to TOML text: the keys this build reads, then the lines
@@ -407,7 +418,7 @@ mod tests {
             zoom: Some("120".into()),
             extra: Vec::new(),
         };
-        assert_eq!(Config::parse(&config.serialize()).unwrap(), config);
+        assert_eq!(Config::parse(&config.serialize()).0, config);
         let saved = vec![("https://x.example/v1".into(), Some("s4ved".into()))];
         let secret = Config { api_key: Some("k3y".into()), providers: saved, ..Config::default() };
         let debug = format!("{secret:?}");
@@ -418,24 +429,24 @@ mod tests {
     #[test]
     fn parses_comments_literals_and_unknown_keys() {
         let text = "# hi\n\ntheme = 'raw\\n' # trailing\nfuture = \"x\"\nmodel=\"a\\u00e9\"\n";
-        let config = Config::parse(text).unwrap();
+        let config = Config::parse(text).0;
         assert_eq!(config.theme.as_deref(), Some("raw\\n"));
         assert_eq!(config.model.as_deref(), Some("aé"));
 
         // The old sign-in's lines are dropped, not kept as unknown ones.
-        let old = Config::parse("token = \"apk_live_x\"\nprovider = \"custom\"\nmodel = \"m\"\n").unwrap();
+        let old = Config::parse("token = \"apk_live_x\"\nprovider = \"custom\"\nmodel = \"m\"\n").0;
         assert!(old.extra.is_empty() && old.serialize() == "# OpenRP configuration.\nmodel = \"m\"\n");
 
         // A newer build's settings survive an older one: kept and written back.
         let newer = "model = \"t\"\nfont_size = 14\nlist = [1, 2]\n[window]\ntheme = \"not ours\"\n";
-        let config = Config::parse(newer).unwrap();
+        let config = Config::parse(newer).0;
         assert_eq!(
             (config.model.as_deref(), config.theme.as_deref()),
             (Some("t"), None),
             "keys in a table are not ours"
         );
         assert_eq!(config.extra, ["font_size = 14", "list = [1, 2]", "[window]", "theme = \"not ours\""]);
-        assert_eq!(Config::parse(&config.serialize()).unwrap(), config);
+        assert_eq!(Config::parse(&config.serialize()).0, config);
     }
 
     #[test]
@@ -455,14 +466,27 @@ mod tests {
         assert_eq!(config.api_key.as_deref(), Some("ka"));
         config.use_provider(a.into(), Some("new".into()));
         assert_eq!((config.api_key.as_deref(), config.providers.len()), (Some("new"), 2));
-        assert_eq!(Config::parse(&config.serialize()).unwrap(), config);
+        assert_eq!(Config::parse(&config.serialize()).0, config);
     }
 
     #[test]
-    fn rejects_garbage() {
+    fn a_malformed_line_costs_only_its_setting() {
         for bad in ["model = x", "model = \"open", "model = \"a\" b", "model = \"\\q\""] {
-            assert!(matches!(Config::parse(bad), Err(Error::Config { line: 1, .. })), "{bad}");
+            let (config, malformed) = Config::parse(bad);
+            assert!(matches!(malformed, Some(Error::Config { line: 1, .. })), "{bad}");
+            assert_eq!((config.model, config.extra), (None, vec![bad.to_owned()]), "kept as written");
         }
+        // The key saved beside a slip survives the next save, and so does the slip.
+        let (mut config, malformed) = Config::parse("api_key = \"sk-1\"\nzoom = 110\nmodel = \"m\"\n");
+        assert!(matches!(malformed, Some(Error::Config { line: 2, .. })));
+        assert_eq!(
+            (config.api_key.as_deref(), config.model.as_deref(), config.zoom.as_deref()),
+            (Some("sk-1"), Some("m"), None)
+        );
+        config.zoom = Some("120".into());
+        let saved = config.serialize();
+        assert!(saved.contains("api_key = \"sk-1\"") && saved.contains("zoom = 110"), "{saved}");
+        assert_eq!(Config::parse(&saved).0.zoom.as_deref(), Some("120"));
     }
 
     #[test]
@@ -471,10 +495,10 @@ mod tests {
         let path = dir.join("config.toml");
         let config = Config { model: Some("abc".into()), ..Config::default() };
         config.save_to(&path).unwrap();
-        assert_eq!(Config::load_from(&path).unwrap(), config);
+        assert_eq!(Config::load_from(&path).unwrap().0, config);
         config.save_to(&path).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left behind");
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(Config::load_from(&path).unwrap(), Config::default());
+        assert_eq!(Config::load_from(&path).unwrap().0, Config::default());
     }
 }
