@@ -591,7 +591,15 @@ pub fn highlight(language: &str, code: &str) -> Vec<(Range<usize>, Token)> {
     while i < code.len() {
         let tail = &code[i..];
         let c = tail.chars().next().unwrap_or(' ');
-        // Comments.
+        // Comments: a block first, as Lua's opens like its line comment (`--[[`).
+        if let Some((open, close)) = lang.block
+            && tail.starts_with(open)
+        {
+            let end = tail[open.len()..].find(close).map_or(code.len(), |n| i + open.len() + n + close.len());
+            out.push((i..end, Token::Comment));
+            i = end;
+            continue;
+        }
         if let Some(prefix) = lang.line.iter().find(|p| tail.starts_with(**p)) {
             // `#` only starts a comment at a word boundary (not `a#b`, `#include` is fine).
             let boundary = i == 0 || !code[..i].ends_with(|p: char| p.is_alphanumeric());
@@ -601,14 +609,6 @@ pub fn highlight(language: &str, code: &str) -> Vec<(Range<usize>, Token)> {
                 i = end;
                 continue;
             }
-        }
-        if let Some((open, close)) = lang.block
-            && tail.starts_with(open)
-        {
-            let end = tail[open.len()..].find(close).map_or(code.len(), |n| i + open.len() + n + close.len());
-            out.push((i..end, Token::Comment));
-            i = end;
-            continue;
         }
         // Strings: triple quotes, then single-line or backtick strings.
         if matches!(c, '"' | '\'' | '`') {
@@ -661,7 +661,9 @@ pub fn highlight(language: &str, code: &str) -> Vec<(Range<usize>, Token)> {
             continue;
         }
         if ident_start(c) {
-            let len = tail.find(|x: char| !ident_char(x)).unwrap_or(tail.len());
+            // An `@` leads a name (`@media`) but is not inside one.
+            let lead = usize::from(c == '@');
+            let len = lead + tail[lead..].find(|x: char| !ident_char(x)).unwrap_or(tail.len() - lead);
             // `-` belongs to CSS/shell names but not to `a-b` arithmetic.
             let len = if lang.kind == Kind::Dashed { len } else { tail[..len].find('-').unwrap_or(len) };
             let word = &tail[..len];
@@ -672,6 +674,10 @@ pub fn highlight(language: &str, code: &str) -> Vec<(Range<usize>, Token)> {
                 |words: &[&str]| words.iter().any(|k| if sql { k.eq_ignore_ascii_case(word) } else { *k == word });
             let token = if listed(lang.keywords) {
                 Some(Token::Keyword)
+            } else if c == '@' {
+                // Not an at-rule: the name after it is read on its own.
+                i += 1;
+                continue;
             } else if listed(lang.constants) {
                 Some(Token::Number)
             } else if next == Some('(') || (next == Some('!') && lang.kind == Kind::Rust) {
@@ -721,6 +727,25 @@ mod tests {
         );
         // Lifetimes are not strings.
         assert!(tokens("rust", "fn f<'a>(x: &'a str)").iter().all(|(_, t)| *t != Token::String));
+    }
+
+    #[test]
+    fn at_rules_and_block_comments_that_open_like_a_line() {
+        assert_eq!(
+            tokens("css", "@media (min-width: 4px) { a { color: red } } /* x */"),
+            [("@media", Token::Keyword), ("4px", Token::Number), ("/* x */", Token::Comment)]
+        );
+        // An `@` before another name leaves the name as it was read before.
+        assert_eq!(tokens("java", "@Override void f()"), tokens("java", " Override void f()"));
+        assert_eq!(
+            tokens("lua", "--[[ two\nlines ]] local x = 1 -- one"),
+            [
+                ("--[[ two\nlines ]]", Token::Comment),
+                ("local", Token::Keyword),
+                ("1", Token::Number),
+                ("-- one", Token::Comment)
+            ]
+        );
     }
 
     #[test]
