@@ -1152,7 +1152,10 @@ impl Chat {
         // add around them (their name, the user's next line) goes.
         let names = target.chat_partner().map(|m| m.name.clone()).zip(target.player.as_ref().map(|p| p.name.clone()));
         let message = &mut target.entries[index].message;
-        if let Some((partner, player)) = names.filter(|_| !message.compaction && result.is_ok()) {
+        // More of a reply whose connection closed is cut off again, at a
+        // byte counted before any cleaning: it is left as it came.
+        let cut_short = active.extends.is_some() && matches!(result, Ok(false));
+        if let Some((partner, player)) = names.filter(|_| !message.compaction && result.is_ok() && !cut_short) {
             message.content = tools::chat_text(&message.content, &partner, Some(&player));
         }
         let message = &target.entries[index].message;

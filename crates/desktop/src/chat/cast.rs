@@ -918,6 +918,15 @@ mod tests {
         let entries = &chat.current().entries;
         assert!(entries[before - 1].message.content.ends_with("*She winks.*") && entries[before].message.failed);
         chat.current().entries.pop();
+        // So does one whose connection closed, over a reply never cleaned (a
+        // card's greeting): it is not cut where the cleaning would move it.
+        chat.current().entries.last_mut().unwrap().message.content = "Mira: Hi é".into();
+        chat.extend(&mut actions);
+        let Some(Action::Send(job)) = actions.pop() else { panic!("not sent") };
+        chat.stream_event(job.conversation, job.stream, text("aaaaé"));
+        chat.stream_end(job.conversation, job.stream, Ok(false), &mut actions);
+        assert_eq!(chat.current().entries.last().unwrap().message.content, "Mira: Hi é");
+        chat.current().retry = None;
         chat.current().entries.last_mut().unwrap().message.content = "Hi.".into();
 
         // The arrows swipe; past the last reply, a new one.
