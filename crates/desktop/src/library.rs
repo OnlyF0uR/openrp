@@ -1191,11 +1191,13 @@ impl LibraryView {
             .enumerate()
             .filter(|(_, r)| {
                 let tags = lower_tags(r);
-                let text =
-                    || format!("{}\n{}\n{}\n{}", r.name, r.tags.join(" "), r.comment, r.description).to_lowercase();
                 (!self.favorites || r.favorite)
                     && self.tags.iter().all(|t| tags.contains(t))
-                    && (words.is_empty() || words.iter().all(|w| text().contains(w)))
+                    && (words.is_empty() || {
+                        let text = format!("{}\n{}\n{}\n{}", r.name, r.tags.join(" "), r.comment, r.description)
+                            .to_lowercase();
+                        words.iter().all(|w| text.contains(w))
+                    })
             })
             .map(|(i, _)| i)
             .collect();
@@ -1326,13 +1328,13 @@ impl LibraryView {
         // Chips: favourites, then the tags most used.
         let mut chip_clicked = None;
         let any_favorite = self.favorites || self.list(kind).iter().any(|r| r.favorite);
-        let labels = any_favorite.then(|| "★ Favorites".to_owned()).into_iter().chain(tag_chips.iter().cloned());
+        let labels = any_favorite.then_some("★ Favorites").into_iter().chain(tag_chips.iter().map(String::as_str));
         let mut at = (x, y);
         let mut drawn = false;
         for (k, label) in labels.enumerate() {
             let favorite = any_favorite && k == 0;
             let selected = if favorite { self.favorites } else { self.tags.contains(&label.to_lowercase()) };
-            let mut text = p.layout(&label, theme::SMALL, None);
+            let mut text = p.layout(label, theme::SMALL, None);
             text.truncate(p.fonts, 200.0);
             let chip_w = text.width() + 22.0;
             if at.0 + chip_w > x + width && at.0 > x {
@@ -1342,7 +1344,7 @@ impl LibraryView {
             at.0 += chip_w + 6.0;
             drawn = true;
             let hovered = interactive && ui.hovered(chip_rect);
-            let hover = ui.anim(id(("chip", &label)), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id(("chip", label)), hovered);
             let (fill, border) = if selected {
                 (fade(t.accent, 0.16 + 0.06 * hover), fade(t.accent, 0.7))
             } else {
@@ -1391,7 +1393,7 @@ impl LibraryView {
                 continue;
             }
             let hovered = interactive && ui.hovered(slot);
-            let hover = ui.anim(id(("record", &record.id)), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id(("record", &record.id)), hovered);
             // Hovered, a card lifts off the page.
             let card = Rect::new(slot.x, slot.y - (2.0 * hover).round(), slot.w, slot.h);
             if hover > 0.0 {
@@ -1573,7 +1575,7 @@ impl LibraryView {
         // Portrait on the left; name and tags beside it.
         let face = Rect::new(x, top, FORM_PORTRAIT, FORM_PORTRAIT);
         let hovered = interactive && ui.hovered(face) && !form.picking;
-        let hover = ui.anim(id("form-portrait"), f32::from(u8::from(hovered)));
+        let hover = ui.anim(id("form-portrait"), hovered);
         portrait(p, portrait_path.as_deref(), (form.fields.text(NAME), &form.color), face, theme::RADIUS);
         p.bordered(face, [0.0; 4], theme::RADIUS, 1.0, mix(t.border, t.border_focus, hover));
         if hovered || form.portrait.is_empty() || form.picking {
@@ -1758,7 +1760,7 @@ impl LibraryView {
                 let row = Rect::new(x, y, width, STORY_H);
                 y += STORY_H + 4.0;
                 let hovered = interactive && ui.hovered(row);
-                let hover = ui.anim(id(("story", story.id)), f32::from(u8::from(hovered)));
+                let hover = ui.anim(id(("story", story.id)), hovered);
                 p.bordered(
                     row,
                     mix(t.surface, t.hover, hover),
@@ -1875,12 +1877,11 @@ fn draw_greetings(
     form: &mut Form,
     p: &mut Painter,
     ui: &mut Ui,
-    (x, y, width): (f32, f32, f32),
+    (x, mut y, width): (f32, f32, f32),
     interactive: bool,
     changes: &mut Changes,
 ) -> f32 {
     let t = p.theme;
-    let mut y = y;
     let field_w = width - REMOVE - 8.0;
     for k in 0..form.greetings {
         let label = if k == 0 { "First message".to_owned() } else { format!("Alternate {k}") };
@@ -1937,13 +1938,12 @@ fn draw_lore(
     form: &mut Form,
     p: &mut Painter,
     ui: &mut Ui,
-    (x, y, width): (f32, f32, f32),
+    (x, mut y, width): (f32, f32, f32),
     interactive: bool,
     changes: &mut Changes,
     actions: &mut Vec<Action>,
 ) -> f32 {
     let t = p.theme;
-    let mut y = y;
     let toggle_w = 86.0;
     let column = width - REMOVE - 8.0;
     let keys_w = column - toggle_w - 8.0;
@@ -2030,7 +2030,7 @@ fn section_row(
     p.rect(Rect::new(rect.x, rect.y, rect.w, 1.0), t.border, 0.0);
     let row = Rect::new(rect.x - 8.0, rect.y + 6.0, rect.w + 16.0, rect.h - 8.0);
     let hovered = interactive && ui.hovered(row);
-    let hover = ui.anim(id(("section", title)), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("section", title)), hovered);
     p.rect(row, fade(t.hover, hover), theme::RADIUS_SM);
     let color = mix(t.text_muted, t.text, hover.max(f32::from(u8::from(open))));
     let (cx, cy) = if open { (rect.x, row.y + row.h * 0.5 - 2.0) } else { (rect.x + 2.0, row.y + row.h * 0.5 - 3.5) };

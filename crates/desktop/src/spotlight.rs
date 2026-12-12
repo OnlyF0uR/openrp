@@ -23,6 +23,8 @@ use crate::ui::{Ui, edit_key, keycap};
 const DEBOUNCE: f32 = 0.18;
 /// Height of a result row.
 const ROW_H: f32 = 40.0;
+/// Height of a group's heading.
+const GROUP_H: f32 = 26.0;
 /// Most results per group.
 const PER_GROUP: usize = 6;
 
@@ -363,7 +365,8 @@ impl Spotlight {
         // Dim everything beneath.
         p.rect(view, t.scrim, 0.0);
         let width = 620.0f32.min(view.w - 48.0);
-        let list_h = (rows.len().max(1) as f32 * ROW_H + group_count(&rows) as f32 * 26.0).min(view.h * 0.6);
+        let content_h = rows.len() as f32 * ROW_H + group_count(&rows) as f32 * GROUP_H;
+        let list_h = content_h.max(ROW_H).min(view.h * 0.6);
         let height = 56.0 + list_h + 38.0;
         let modal =
             Rect::new(view.x + ((view.w - width) * 0.5).round(), view.y + (view.h * 0.14).round(), width, height);
@@ -394,7 +397,6 @@ impl Spotlight {
 
         // Results, grouped.
         let list = Rect::new(modal.x, field.bottom() + 1.0, modal.w, list_h);
-        let content_h = rows.len() as f32 * ROW_H + group_count(&rows) as f32 * 26.0;
         if ui.hovered(list) {
             self.scroll = (self.scroll + ui.scroll).clamp(0.0, (content_h - list.h).max(0.0));
         }
@@ -417,7 +419,7 @@ impl Spotlight {
             if row.group != last_group {
                 last_group = row.group;
                 p.label(row.group, theme::CAPTION, list.x + 20.0, y + 8.0, t.text_faint);
-                y += 26.0;
+                y += GROUP_H;
             }
             let item = Rect::new(list.x + 6.0, y, list.w - 12.0, ROW_H);
             y += ROW_H;
@@ -490,7 +492,7 @@ fn row_y(rows: &[Row], index: usize) -> f32 {
     let mut last = "";
     for (i, row) in rows.iter().enumerate() {
         if row.group != last {
-            y += 26.0;
+            y += GROUP_H;
             last = row.group;
         }
         if i == index {

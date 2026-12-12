@@ -589,28 +589,27 @@ impl GlyphAtlas {
     /// Puts `bitmap` in the atlas; one without ink takes no room. `None`
     /// means the atlas is full.
     fn store(&mut self, bitmap: Option<Bitmap>) -> Option<AtlasEntry> {
-        let mut entry = AtlasEntry { x: 0, y: 0, w: 0, h: 0, xmin: 0, ymin: 0, shelf: NO_SHELF };
-        if let Some(bitmap) = bitmap {
-            let (w, h) = (bitmap.w, bitmap.h);
-            // One texel of padding keeps linear filtering from bleeding.
-            let slot = self.shelves.alloc(w + 1, h + 1)?;
-            if let Some(shelf) = slot.evicted {
-                self.entries.retain(|_, e| e.shelf != shelf);
-                self.marks.retain(|_, e| e.shelf != shelf);
-            }
-            entry = AtlasEntry {
-                x: slot.x as u16,
-                y: slot.y as u16,
-                w: w as u16,
-                h: h as u16,
-                xmin: bitmap.xmin as i16,
-                ymin: bitmap.ymin as i16,
-                shelf: slot.shelf,
-            };
-            // The padding is uploaded too: an evicted glyph may have left ink there.
-            self.uploads.push(Upload { x: slot.x, y: slot.y, w: w + 1, h: h + 1, data: pad(&bitmap.data, w, h, 1) });
+        let Some(bitmap) = bitmap else {
+            return Some(AtlasEntry { x: 0, y: 0, w: 0, h: 0, xmin: 0, ymin: 0, shelf: NO_SHELF });
+        };
+        let (w, h) = (bitmap.w, bitmap.h);
+        // One texel of padding keeps linear filtering from bleeding.
+        let slot = self.shelves.alloc(w + 1, h + 1)?;
+        if let Some(shelf) = slot.evicted {
+            self.entries.retain(|_, e| e.shelf != shelf);
+            self.marks.retain(|_, e| e.shelf != shelf);
         }
-        Some(entry)
+        // The padding is uploaded too: an evicted glyph may have left ink there.
+        self.uploads.push(Upload { x: slot.x, y: slot.y, w: w + 1, h: h + 1, data: pad(&bitmap.data, w, h, 1) });
+        Some(AtlasEntry {
+            x: slot.x as u16,
+            y: slot.y as u16,
+            w: w as u16,
+            h: h as u16,
+            xmin: bitmap.xmin as i16,
+            ymin: bitmap.ymin as i16,
+            shelf: slot.shelf,
+        })
     }
 }
 

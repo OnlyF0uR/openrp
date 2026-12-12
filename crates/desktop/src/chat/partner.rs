@@ -98,7 +98,7 @@ fn header_button(p: &mut Painter, ui: &mut Ui, (bar, right): (Rect, f32), glyph:
     let text = p.layout(label, theme::SMALL, None);
     let rect = Rect::new(right - text.width() - 40.0, bar.y + (bar.h - 30.0) * 0.5, text.width() + 40.0, 30.0);
     let hovered = ui.hovered(rect);
-    let hover = ui.anim(id(("chat-action", label.split(' ').next().unwrap_or(label))), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("chat-action", label.split(' ').next().unwrap_or(label))), hovered);
     p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
     let color = mix(t.text_muted, t.text, hover);
     icon::draw(p, glyph, (rect.x + 19.0, rect.y + 15.0), 15.0, color);
@@ -163,7 +163,7 @@ pub(super) fn draw_intro(
     let link_w = text.width() + 12.0;
     let rect = Rect::new((cx - link_w * 0.5).round(), y, link_w, LINKS_H);
     let hovered = interactive && ui.hovered(rect);
-    let hover = ui.anim(id("intro-link"), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id("intro-link"), hovered);
     p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
     p.text(&text, rect.x + 6.0, rect.y + (LINKS_H - text.height()) * 0.5, mix(t.text_faint, t.text, hover));
     if hovered {

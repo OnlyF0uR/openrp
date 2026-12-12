@@ -1955,7 +1955,7 @@ impl Chat {
             layout.truncate(p.fonts, (right - x).max(20.0));
             let rect = Rect::new(x - 8.0, mid - 15.0, layout.width() + 16.0, 30.0);
             let hovered = ui.hovered(rect);
-            let hover = ui.anim(id("story-title"), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id("story-title"), hovered);
             p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
             p.text(&layout, x, mid - layout.height() * 0.5, if title.is_empty() { t.text_faint } else { t.text });
             if hovered {

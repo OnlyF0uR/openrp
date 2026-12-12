@@ -347,9 +347,8 @@ pub(super) fn lore_in_play(lore: &[LoreEntry], cast: &[CastMember], text: &str, 
 
 /// Where the turns searched for lore start: [`LORE_TURNS`] prompts back.
 pub(super) fn lore_start(entries: &[Entry]) -> usize {
-    let prompts: Vec<usize> =
-        entries.iter().enumerate().filter(|(_, e)| e.message.is_prompt()).map(|(i, _)| i).collect();
-    prompts.len().checked_sub(LORE_TURNS).map_or(0, |at| prompts[at])
+    let mut prompts = entries.iter().enumerate().rev().filter(|(_, e)| e.message.is_prompt());
+    prompts.nth(LORE_TURNS - 1).map_or(0, |(i, _)| i)
 }
 
 /// What a story is like right now, sent after the latest message: the
@@ -386,7 +385,7 @@ pub(super) fn story_state(
         let _ = write!(state, "\n\n# Lore\n\n{LORE}\n\n{}", lore.join("\n\n"));
     }
     state.push_str(&memories_section(memories));
-    let _ = write!(state, "{}", direction_section((direction, note), false));
+    state.push_str(&direction_section((direction, note), false));
     if !newcomers.is_empty() {
         let _ = write!(state, "\n\n# Someone new\n\n{}", NEWCOMERS.replace("{names}", &newcomers.join(", ")));
     }
@@ -654,10 +653,7 @@ pub fn input_items(history: &[StoredMessage]) -> Vec<InputItem> {
     {
         items.push(InputItem::text(Role::User, STORY_BEGINS));
     }
-    for message in kept.iter().chain(after).filter(|m| !m.failed) {
-        if message.compaction {
-            continue;
-        }
+    for message in kept.iter().chain(after).filter(|m| !m.failed && !m.compaction) {
         if message.role == Role::User {
             items.push(InputItem::text(Role::User, user_text(&message.content)));
         } else if !message.content.is_empty() {

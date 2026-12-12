@@ -174,7 +174,7 @@ impl Chat {
             Tile::More(kind, _) => id(("home-more", kind.plural())),
         };
         let hovered = ui.hovered(rect);
-        let hover = ui.anim(key, f32::from(u8::from(hovered)));
+        let hover = ui.anim(key, hovered);
         // Hovered, a tile lifts off the page.
         let card = Rect::new(rect.x, rect.y - (2.0 * hover).round(), rect.w, rect.h);
         if hover > 0.0 {
@@ -218,10 +218,7 @@ impl Chat {
                 };
                 let text = p.layout(&label, theme::SMALL, None);
                 p.text(&text, card.x + (card.w - text.width()) * 0.5, mid + 4.0, t.text_muted);
-                match (kind, total) {
-                    (_, 0) => Click::Create(*kind),
-                    _ => Click::Library(*kind),
-                }
+                if *total == 0 { Click::Create(*kind) } else { Click::Library(*kind) }
             }
         };
         if hovered {

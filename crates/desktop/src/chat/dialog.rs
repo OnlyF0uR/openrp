@@ -134,7 +134,7 @@ fn model_choices(
 fn dropdown(p: &mut Painter, ui: &mut Ui, rect: Rect, (glyph, label): (Option<char>, &str), open: bool) -> bool {
     let t = p.theme;
     let hovered = ui.hovered(rect);
-    let hover = ui.anim(id(("dropdown", rect.x.to_bits(), rect.y.to_bits())), f32::from(u8::from(hovered || open)));
+    let hover = ui.anim(id(("dropdown", rect.x.to_bits(), rect.y.to_bits())), hovered || open);
     p.bordered(rect, mix(t.surface, t.hover, hover), theme::RADIUS_SM, 1.0, t.border_strong);
     let mid = rect.y + rect.h * 0.5;
     let lead = match glyph {
@@ -737,8 +737,7 @@ impl Chat {
         }
         match &event.logical_key {
             Key::Named(NamedKey::Escape) if form.editing => self.character_form = None,
-            Key::Named(NamedKey::Enter) if primary => self.submit_form(actions),
-            Key::Character(c) if primary && c.eq_ignore_ascii_case("s") => self.submit_form(actions),
+            _ if submits => self.submit_form(actions),
             // The first field is the only one shown.
             Key::Named(NamedKey::Tab) if single => {}
             // A memory is one line: Enter starts the next.
@@ -949,7 +948,7 @@ impl Chat {
                     && record.portrait == photo
                     && record.color == color;
                 let hovered = ui.hovered(card);
-                let hover = ui.anim(id(("persona", &record.id)), f32::from(u8::from(hovered)));
+                let hover = ui.anim(id(("persona", &record.id)), hovered);
                 let ink = theme::character_color(&t, &record.name, &record.color);
                 if chosen {
                     p.bordered(card, mix(t.surface, t.accent, 0.08), theme::RADIUS, 1.0, fade(t.accent, 0.7));
@@ -1157,7 +1156,7 @@ impl Chat {
         let heights: Vec<f32> = layouts.iter().map(|l| l.height() + 2.0 * FIELD_PAD.1).collect();
         let content_h = heights.iter().sum::<f32>() + MEMORY_GAP * heights.len().saturating_sub(1) as f32;
         // Title, note, search, the add button and the footer around the list.
-        let chrome = 24.0 + 30.0 + note_h + search_h + 12.0 + 30.0 + 24.0 + 34.0 + 24.0;
+        let chrome = 24.0 + 30.0 + note_h + search_h + 12.0 + 30.0 + FOOTER_H;
         let list_h = content_h.min((area.h - 32.0 - chrome).max(48.0));
         let height = chrome + list_h;
         let appear = ui.appear(id(("modal", "dialog")));
@@ -1221,7 +1220,7 @@ impl Chat {
             let line_h = layout.line_height();
             let marks: Vec<Rect> = occurrences(form.fields.text(index), &query)
                 .into_iter()
-                .flat_map(|found| layout.selection_spans(found.start, found.end, false).collect::<Vec<_>>())
+                .flat_map(|found| layout.selection_spans(found.start, found.end, false))
                 .map(|(x0, x1, top)| {
                     Rect::new(field.x + FIELD_PAD.0 + x0, field.y + FIELD_PAD.1 + top, x1 - x0, line_h)
                 })

@@ -257,8 +257,7 @@ impl ColorPicker {
         }
 
         // The colour as shown, the hex field, and Auto.
-        let shown = theme::character_color(&t, "", chosen);
-        let shown = if chosen.is_empty() { auto } else { shown };
+        let shown = if chosen.is_empty() { auto } else { theme::character_color(&t, "", chosen) };
         let preview = Rect::new(card.x + PAD, top + (ROW_H - 22.0) * 0.5, 22.0, 22.0);
         p.rect(preview, shown, 11.0);
         let field = Rect::new(preview.right() + 10.0, top, 112.0, ROW_H);
@@ -297,7 +296,7 @@ impl ColorPicker {
 pub fn color_button(p: &mut Painter, ui: &mut Ui, rect: Rect, shown: Color, chosen: &str, open: bool) -> bool {
     let t = p.theme;
     let hovered = ui.hovered(rect);
-    let hover = ui.anim(id(("color-button", rect.x.to_bits(), rect.y.to_bits())), f32::from(u8::from(hovered || open)));
+    let hover = ui.anim(id(("color-button", rect.x.to_bits(), rect.y.to_bits())), hovered || open);
     p.bordered(rect, mix(t.surface, t.hover, hover), theme::RADIUS_SM, 1.0, mix(t.border, t.border_strong, hover));
     let dot = Rect::new(rect.x + 8.0, rect.y + (rect.h - 12.0) * 0.5, 12.0, 12.0);
     p.rect(dot, shown, 6.0);

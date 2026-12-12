@@ -9,7 +9,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
 use crate::editor::Editor;
-use crate::paint::{Color, Painter, Rect, fade, mix};
+use crate::paint::{Color, Painter, Rect, fade, hex, mix};
 use crate::text::TextLayout;
 use crate::theme;
 
@@ -99,8 +99,10 @@ impl Ui {
         self.released && self.hovered(rect) && rect.contains(self.press_pos)
     }
 
-    /// Eases the value stored under `id` towards `target` and returns it.
-    pub fn anim(&mut self, id: u64, target: f32) -> f32 {
+    /// Eases the value stored under `id` towards 1 while `on` and towards 0
+    /// otherwise, and returns it: a hover or a selection that fades.
+    pub fn anim(&mut self, id: u64, on: bool) -> f32 {
+        let target = f32::from(u8::from(on));
         self.ease(id, target, target)
     }
 
@@ -243,7 +245,7 @@ pub mod icon {
 pub fn icon_button(p: &mut Painter, ui: &mut Ui, rect: Rect, glyph: char, enabled: bool) -> bool {
     let t = p.theme;
     let hovered = enabled && ui.hovered(rect);
-    let hover = ui.anim(id(("icon-button", rect.x.to_bits(), rect.y.to_bits())), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("icon-button", rect.x.to_bits(), rect.y.to_bits())), hovered);
     p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
     let color = if enabled { mix(t.text_muted, t.text, hover) } else { fade(t.text_faint, 0.6) };
     icon::draw(p, glyph, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5), 15.0, color);
@@ -270,7 +272,7 @@ pub enum ButtonStyle {
 pub fn button(p: &mut Painter, ui: &mut Ui, rect: Rect, label: &str, style: ButtonStyle, enabled: bool) -> bool {
     let t = p.theme;
     let hovered = enabled && ui.hovered(rect);
-    let hover = ui.anim(id((label, "button", rect.x.to_bits(), rect.y.to_bits())), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id((label, "button", rect.x.to_bits(), rect.y.to_bits())), hovered);
     let radius = theme::RADIUS_SM;
     let text_color = match style {
         _ if !enabled => t.text_faint,
@@ -299,9 +301,9 @@ pub fn button(p: &mut Painter, ui: &mut Ui, rect: Rect, label: &str, style: Butt
 /// same in every scheme.
 pub fn logo(p: &mut Painter, rect: Rect) {
     let radius = rect.w * 0.225;
-    p.gradient(rect, crate::paint::hex(0x24_2428), crate::paint::hex(0x0C_0C0E), radius);
+    p.gradient(rect, hex(0x24_2428), hex(0x0C_0C0E), radius);
     p.bordered(rect, [0.0; 4], radius, 1.0, fade(p.theme.border_strong, 0.7));
-    p.logo((rect.x + rect.w * 0.5, rect.y + rect.h * 0.5), rect.w, crate::paint::hex(0xF2_EEE6));
+    p.logo((rect.x + rect.w * 0.5, rect.y + rect.h * 0.5), rect.w, hex(0xF2_EEE6));
 }
 
 /// A small chevron in a 7-pixel box whose top-left is `(x, y)`, pointing
@@ -428,7 +430,7 @@ pub fn segmented(p: &mut Painter, ui: &mut Ui, rect: Rect, labels: &[&str], sele
         let cell = Rect::new((rect.x + i as f32 * w).round(), rect.y, w.round(), rect.h);
         let inner = Rect::new(cell.x + 3.0, cell.y + 3.0, cell.w - 6.0, cell.h - 6.0);
         let hovered = ui.hovered(cell) && i != selected;
-        let hover = ui.anim(id(("segment", label, rect.y.to_bits())), f32::from(u8::from(hovered)));
+        let hover = ui.anim(id(("segment", label, rect.y.to_bits())), hovered);
         if i == selected {
             p.rect(inner, t.active, theme::RADIUS_SM - 1.0);
         } else {

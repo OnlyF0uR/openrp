@@ -191,12 +191,7 @@ impl Blocks {
                 if block["type"] == "tool_use" && self.calls.len() < MAX_CALLS && self.call(index).is_none() {
                     let field = |key: &str| block.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
                     on_event(StreamEvent::ToolCallStarted { index, name: field("name") });
-                    let call = ToolCall {
-                        call_id: field("id"),
-                        name: field("name"),
-                        arguments: String::new(),
-                        extra: String::new(),
-                    };
+                    let call = ToolCall { call_id: field("id"), name: field("name"), ..ToolCall::default() };
                     self.calls.push((index, call));
                 }
             }

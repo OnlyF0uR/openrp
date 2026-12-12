@@ -141,7 +141,7 @@ fn fence(trimmed: &str) -> Option<(char, usize, &str)> {
 fn heading(trimmed: &str) -> Option<(u8, &str)> {
     let level = trimmed.bytes().take_while(|b| *b == b'#').count();
     let rest = &trimmed[level..];
-    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')) {
+    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
     }
     // A closing run of #s is decoration.
@@ -156,8 +156,7 @@ fn is_rule(trimmed: &str) -> bool {
     let Some(first) = chars.next().filter(|c| matches!(c, '-' | '*' | '_')) else {
         return false;
     };
-    let rest: Vec<char> = chars.collect();
-    rest.len() >= 2 && rest.iter().all(|c| *c == first)
+    chars.clone().count() >= 2 && chars.all(|c| c == first)
 }
 
 /// The item text after a list marker.
@@ -172,7 +171,7 @@ fn list_marker(line: &str) -> Option<(usize, Option<u64>)> {
     let indent = indent_of(line);
     let trimmed = line.trim_start();
     let (width, start) = if let Some(rest) = trimmed.strip_prefix(['-', '*', '+']) {
-        if !(rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')) {
+        if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
             return None;
         }
         (1, None)
@@ -183,7 +182,7 @@ fn list_marker(line: &str) -> Option<(usize, Option<u64>)> {
             return None;
         }
         let after = &rest[1..];
-        if !(after.is_empty() || after.starts_with(' ') || after.starts_with('\t')) {
+        if !(after.is_empty() || after.starts_with([' ', '\t'])) {
             return None;
         }
         (digits + 1, trimmed[..digits].parse().ok())

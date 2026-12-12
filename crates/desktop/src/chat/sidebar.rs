@@ -107,7 +107,7 @@ impl Chat {
             }
             // Rows scrolled under the list edges must not react.
             let hovered = ui.hovered(item) && list.contains(ui.mouse);
-            let hover = ui.anim(id(("conversation", conversation.id)), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id(("conversation", conversation.id)), hovered);
             let selected = on_chat && conversation.id == self.current;
             p.rect(item, if selected { t.active } else { fade(t.hover, hover) }, theme::RADIUS);
 
@@ -216,7 +216,7 @@ fn tool(p: &mut Painter, ui: &mut Ui, rect: Rect, glyph: char, hint: &str, besid
 fn list_row(p: &mut Painter, ui: &mut Ui, rect: Rect, (glyph, label): (char, &str), selected: bool) -> bool {
     let t = p.theme;
     let hovered = ui.hovered(rect);
-    let hover = ui.anim(id(("library", label)), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("library", label)), hovered);
     p.rect(rect, if selected { t.active } else { fade(t.hover, hover) }, theme::RADIUS_SM);
     let color = if selected { t.text } else { mix(t.text_muted, t.text, hover) };
     let mid = rect.y + rect.h * 0.5;

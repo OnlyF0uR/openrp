@@ -208,7 +208,7 @@ impl Chat {
 
         // Spotlight, or the story's title being typed, has the keys instead.
         let typing = ui.focused && self.spotlight.is_none() && self.title_edit.is_none();
-        let focus = ui.anim(id("composer-focus"), f32::from(u8::from(typing)));
+        let focus = ui.anim(id("composer-focus"), typing);
         let lift = Rect::new(card.x + 8.0, card.y + 10.0, card.w - 16.0, card.h);
         p.shadow(lift, fade(t.shadow, 0.8), theme::RADIUS_LG, 28.0);
         p.bordered(card, t.surface, theme::RADIUS_LG, 1.0, mix(t.border_strong, t.border_focus, focus * 0.6));
@@ -264,8 +264,8 @@ impl Chat {
         let ooc_button = Rect::new(card.x + 8.0, item_y, text.width() + 40.0, 30.0);
         {
             let hovered = ui.hovered(ooc_button);
-            let hover = ui.anim(id("ooc"), f32::from(u8::from(hovered)));
-            let on = ui.anim(id("ooc-on"), f32::from(u8::from(marked)));
+            let hover = ui.anim(id("ooc"), hovered);
+            let on = ui.anim(id("ooc-on"), marked);
             p.rect(ooc_button, mix(fade(t.hover, hover), fade(t.accent, 0.16 + 0.06 * hover), on), theme::RADIUS_SM);
             let color = mix(mix(t.text_muted, t.text, hover), t.accent, on);
             icon::draw(p, icon::PARENTHESES, (ooc_button.x + 18.0, item_y + 15.0), 15.0, color);
@@ -288,7 +288,7 @@ impl Chat {
             // Only where the toolbar has room for it.
             if rect.x > ooc_button.right() + 8.0 {
                 let hovered = ui.hovered(rect);
-                let hover = ui.anim(id("impersonate"), f32::from(u8::from(hovered)));
+                let hover = ui.anim(id("impersonate"), hovered);
                 p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
                 let color = if writing {
                     ui.animating = true;
@@ -307,7 +307,7 @@ impl Chat {
             }
         }
         let hovered = ui.hovered(send) && (busy || ready);
-        let hover = ui.anim(id("send"), f32::from(u8::from(hovered)));
+        let hover = ui.anim(id("send"), hovered);
         let center = (send.x + 15.0, send.y + 15.0);
         if busy {
             p.rect(send, mix(t.hover, t.active, hover), 15.0);

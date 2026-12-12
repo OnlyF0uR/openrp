@@ -127,7 +127,8 @@ impl<'a> Painter<'a> {
     /// it cannot be, nothing is drawn and the result says why.
     pub fn image(&mut self, path: &str, rect: Rect, radius: f32) -> Lookup {
         // Don't decode what is scrolled out of view.
-        if self.clip.intersect(rect).w <= 0.0 || self.clip.intersect(rect).h <= 0.0 {
+        let seen = self.clip.intersect(rect);
+        if seen.w <= 0.0 || seen.h <= 0.0 {
             return Lookup::Loading;
         }
         let s = self.scale;

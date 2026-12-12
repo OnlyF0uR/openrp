@@ -270,7 +270,8 @@ pub fn legible(palette: &Palette, rgb: [f32; 3]) -> Color {
 /// Whether [`legible`] changes `rgb` on `palette`.
 #[must_use]
 pub fn adjusted(palette: &Palette, rgb: [f32; 3]) -> bool {
-    !(readable(palette).0..=readable(palette).1).contains(&to_oklch(rgb).0)
+    let (darkest, lightest) = readable(palette);
+    !(darkest..=lightest).contains(&to_oklch(rgb).0)
 }
 
 /// An sRGB colour (0–1 each) from `#rrggbb`, `rrggbb` or `#rgb`.

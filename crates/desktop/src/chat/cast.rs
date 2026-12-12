@@ -24,7 +24,7 @@ use super::{Chat, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
 use crate::library::{Kind, Record, first_line, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
-use crate::text::Style;
+use crate::text::{FontId, Style};
 use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, icon, icon_button, id};
 
@@ -389,14 +389,14 @@ impl Chat {
             let saved = p.push_clip(band);
             p.rect(Rect::new(band.x, band.y - 8.0, band.w, band.h + 8.0), t.scrim, theme::RADIUS + 2.0);
             p.set_clip(saved);
-            let style = Style { font: crate::text::FontId::SERIF_BOLD, ..theme::LABEL };
+            let style = Style { font: FontId::SERIF_BOLD, ..theme::LABEL };
             let mut name = p.layout(&world_name, style, None);
             name.truncate(p.fonts, content_w - 24.0);
             p.text(&name, band.x + 12.0, band.y + (band.h - name.height()) * 0.5, t.on_scrim);
             p.bordered(rect, [0.0; 4], theme::RADIUS + 2.0, 1.0, fade(t.border_strong, 0.6));
             y += BANNER_H + 18.0;
         } else {
-            let style = Style { font: crate::text::FontId::SERIF_BOLD, size: 19.0, line_height: 1.3 };
+            let style = Style { font: FontId::SERIF_BOLD, size: 19.0, line_height: 1.3 };
             let mut name = p.layout(&world_name, style, None);
             name.truncate(p.fonts, content_w - 2.0 * TEXT_INSET);
             p.text(&name, tx, y, t.text);
@@ -414,7 +414,7 @@ impl Chat {
         let text_h = layout.height().min(layout.line_height() * SCENE_LINES);
         let card = Rect::new(x, y, content_w, text_h + 22.0);
         let hovered = interactive && ui.hovered(card);
-        let hover = ui.anim(id("cast-scene"), f32::from(u8::from(hovered)));
+        let hover = ui.anim(id("cast-scene"), hovered);
         p.bordered(
             card,
             mix(t.surface, t.hover, hover * 0.5),
@@ -447,7 +447,7 @@ impl Chat {
         let mut edit_you = false;
         if let Some(player) = &player {
             let hovered = interactive && ui.hovered(row);
-            let hover = ui.anim(id("cast-you"), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id("cast-you"), hovered);
             p.rect(row, fade(t.hover, hover), theme::RADIUS);
             let note = persona_note.filter(|n| !n.is_empty()).unwrap_or_else(|| "Your character".to_owned());
             let path = self.library.portrait_path(&player.portrait);
@@ -464,8 +464,7 @@ impl Chat {
 
         // The cast: who is here, then who is elsewhere.
         let (mut clicked, mut anchor) = (None, None);
-        let present: Vec<usize> = (0..cast.len()).filter(|&i| cast[i].present).collect();
-        let absent: Vec<usize> = (0..cast.len()).filter(|&i| !cast[i].present).collect();
+        let (present, absent): (Vec<usize>, Vec<usize>) = (0..cast.len()).partition(|&i| cast[i].present);
         for (title, members, here) in [("In the scene", &present, true), ("Elsewhere", &absent, false)] {
             if !here && members.is_empty() {
                 continue;
@@ -496,7 +495,7 @@ impl Chat {
                 }
                 let menu_open = self.menu == Some(Menu::Member(index));
                 let hovered = interactive && ui.hovered(row);
-                let hover = ui.anim(id(("cast", &member.id)), f32::from(u8::from(hovered || menu_open)));
+                let hover = ui.anim(id(("cast", &member.id)), hovered || menu_open);
                 p.rect(row, fade(t.hover, hover), theme::RADIUS);
                 // On hover: their menu.
                 let dots = Rect::new(row.right() - 34.0, row.y + (MEMBER_H - 26.0) * 0.5, 26.0, 26.0);

@@ -73,7 +73,6 @@ fn draw(sink: &mut dyn OutlineBuilder) {
         if leg {
             // From the floor of the slit, beside the stem, out to the R's full width.
             let (from, thick) = LEG;
-            let floor = BOWL - STROKE;
             shape(sink, &[at((from, floor)), at((from + thick, floor)), at((R.1, 1.0)), at((R.1 - thick, 1.0))]);
         }
     }

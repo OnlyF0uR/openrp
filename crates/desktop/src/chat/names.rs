@@ -144,7 +144,8 @@ fn same_script(a: char, b: char) -> bool {
 
 /// [`resolve`] without its second try.
 fn find(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who> {
-    if fold(name).is_empty() {
+    let folded = fold(name);
+    if folded.is_empty() {
         return None;
     }
     let people = || {
@@ -157,7 +158,7 @@ fn find(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who>
     if let Some((who, ..)) = people().find(|(_, _, aliases)| aliases.iter().any(|a| same(a, name))) {
         return Some(who);
     }
-    if STAND_INS.contains(&fold(name).as_str()) {
+    if STAND_INS.contains(&folded.as_str()) {
         return Some(Who::Player);
     }
     let mut matches =
@@ -333,7 +334,7 @@ pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<
             found.push(name);
         }
     };
-    for raw in text.split(|c: char| c.is_whitespace()) {
+    for raw in text.split(char::is_whitespace) {
         // Punctuation around a word ends a run after it (or before it).
         let word = unpossessed(raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’'))
             .trim_matches(|c: char| !c.is_alphanumeric());

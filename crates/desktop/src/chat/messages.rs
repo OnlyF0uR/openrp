@@ -144,7 +144,7 @@ impl Entry {
             self.part_docs.clear();
             if self.doc.as_ref().is_none_or(|d| !d.fits(wrap, p.scale)) || self.doc_key != key {
                 let previous = self.doc.take();
-                self.doc = Some(if story && self.message.role == Role::User && !self.message.failed {
+                self.doc = Some(if self.said(story) {
                     // The user's *actions* are muted, as the characters' are.
                     Doc::speech(p.fonts, &self.display, wrap, p.scale, previous)
                 } else if boxed {
@@ -232,8 +232,7 @@ fn reply_ends(entries: &[Entry]) -> Vec<Option<usize>> {
 impl Chat {
     pub(super) fn draw_messages(&mut self, p: &mut Painter, ui: &mut Ui, view: Rect, actions: &mut Vec<Action>) {
         let t = p.theme;
-        let (x, width) = Self::column(Rect::new(view.x, 0.0, view.w, 0.0));
-        let dt = ui.dt;
+        let (x, width) = Self::column(view);
         let copied = self.copied.filter(|(_, _, at)| ui.time - at < 1.5);
         if ui.pressed && !view.contains(ui.mouse) {
             self.selection = None;
@@ -434,7 +433,7 @@ impl Chat {
             self.scroll_target = max_scroll;
         }
         self.scroll_target = self.scroll_target.min(max_scroll);
-        self.scroll += (self.scroll_target - self.scroll) * (1.0 - (-dt * 18.0).exp());
+        self.scroll += (self.scroll_target - self.scroll) * (1.0 - (-ui.dt * 18.0).exp());
         if (self.scroll_target - self.scroll).abs() < 0.5 {
             self.scroll = self.scroll_target;
         } else {
@@ -885,7 +884,7 @@ impl Chat {
             if self.bar_drag.is_some() {
                 ui.cursor = CursorIcon::Default;
             }
-            let hover = ui.anim(id("scrollbar"), f32::from(u8::from(active)));
+            let hover = ui.anim(id("scrollbar"), active);
             p.rect(Rect::new(view.right() - 9.0, thumb_y, 6.0, thumb_h), fade(t.text, 0.1 + 0.1 * hover), 3.0);
         }
     }
@@ -1079,7 +1078,7 @@ fn toggle_row(p: &mut Painter, ui: &mut Ui, origin: (f32, f32), row: &Toggle<'_>
     let label = p.layout(row.label, theme::SMALL, None);
     let toggle = Rect::new(origin.0 - 6.0, origin.1, label.width() + 34.0, 26.0);
     let hovered = interactive && row.expandable && ui.hovered(toggle);
-    let hover = ui.anim(row.key, f32::from(u8::from(hovered)));
+    let hover = ui.anim(row.key, hovered);
     p.rect(toggle, fade(t.hover, hover), theme::RADIUS_SM);
     let color = if row.pulse {
         ui.animating = true;

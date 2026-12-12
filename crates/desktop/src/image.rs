@@ -149,7 +149,7 @@ pub fn thumbnail(key: &ImageKey) -> Result<Vec<u8>, String> {
     let swap = orientation >= 5;
     let (tw, th) = if swap { (key.h, key.w) } else { (key.w, key.h) };
     let small = cover(&rgba, w, h, tw, th);
-    Ok(orient(&small, tw, th, orientation))
+    Ok(orient(small, tw, th, orientation))
 }
 
 /// Decodes a PNG, JPEG or WebP to straight-alpha RGBA, with its EXIF
@@ -252,17 +252,10 @@ fn exif_orientation(exif: &[u8]) -> u8 {
         _ => return 1,
     };
     let u16_at = |at: usize| {
-        exif.get(at..at + 2)
-            .map(|b| if big { u16::from_be_bytes([b[0], b[1]]) } else { u16::from_le_bytes([b[0], b[1]]) })
+        exif.get(at..)?.first_chunk().map(|b| if big { u16::from_be_bytes(*b) } else { u16::from_le_bytes(*b) })
     };
     let u32_at = |at: usize| {
-        exif.get(at..at + 4).map(|b| {
-            if big {
-                u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-            } else {
-                u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-            }
-        })
+        exif.get(at..)?.first_chunk().map(|b| if big { u32::from_be_bytes(*b) } else { u32::from_le_bytes(*b) })
     };
     let Some(ifd) = u32_at(4).map(|o| o as usize) else {
         return 1;
@@ -341,7 +334,7 @@ pub fn png_bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
         return Ok(bytes);
     }
     let (rgba, w, h, orientation) = decode(&bytes).map_err(|e| format!("the portrait: {e}"))?;
-    let rgba = orient(&rgba, w, h, orientation);
+    let rgba = orient(rgba, w, h, orientation);
     let (w, h) = if orientation >= 5 { (h, w) } else { (w, h) };
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w, h);
@@ -353,9 +346,9 @@ pub fn png_bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
 
 /// Applies EXIF `orientation` to `src` (`w`×`h` RGBA). Orientations 5–8
 /// return an `h`×`w` image.
-fn orient(src: &[u8], w: u32, h: u32, orientation: u8) -> Vec<u8> {
+fn orient(src: Vec<u8>, w: u32, h: u32, orientation: u8) -> Vec<u8> {
     if !(2..=8).contains(&orientation) {
-        return src.to_vec();
+        return src;
     }
     let (w, h) = (w as usize, h as usize);
     let swap = orientation >= 5;
@@ -448,10 +441,10 @@ mod tests {
 
         // A 2×1 image (A, B) rotated by 6 (90° clockwise) becomes 1×2: A over B.
         let (a, b) = ([1, 1, 1, 1], [2, 2, 2, 2]);
-        let rotated = orient(&[a, b].concat(), 2, 1, 6);
+        let rotated = orient([a, b].concat(), 2, 1, 6);
         assert_eq!(rotated, [a, b].concat());
         // Orientation 8 (90° counter-clockwise): B over A.
-        assert_eq!(orient(&[a, b].concat(), 2, 1, 8), [b, a].concat());
+        assert_eq!(orient([a, b].concat(), 2, 1, 8), [b, a].concat());
     }
 
     #[test]

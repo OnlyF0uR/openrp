@@ -158,8 +158,7 @@ impl SettingsView {
         actions: &mut Vec<Action>,
     ) -> (Option<Rect>, bool) {
         let t = p.theme;
-        let (card, outside) = modal(p, ui, view, SIZE, "settings");
-        let mut leave = outside;
+        let (card, mut leave) = modal(p, ui, view, SIZE, "settings");
 
         // The pages, down the left.
         p.label("Settings", theme::HEADING, card.x + 24.0, card.y + 20.0, t.text);
@@ -168,7 +167,7 @@ impl SettingsView {
             let (label, glyph, _) = tab.label();
             let item = Rect::new(card.x + 12.0, y, NAV - 24.0, 34.0);
             let hovered = ui.hovered(item);
-            let hover = ui.anim(id(("settings-tab", label)), f32::from(u8::from(hovered)));
+            let hover = ui.anim(id(("settings-tab", label)), hovered);
             let selected = self.tab == tab;
             p.rect(item, if selected { t.active } else { fade(t.hover, hover) }, theme::RADIUS_SM);
             let ink = mix(t.text_muted, t.text, if selected { 1.0 } else { hover });
@@ -298,7 +297,7 @@ impl SettingsView {
 fn dropdown(p: &mut Painter, ui: &mut Ui, rect: Rect, label: &str) -> bool {
     let t = p.theme;
     let hovered = ui.hovered(rect);
-    let hover = ui.anim(id(("dropdown", rect.y.to_bits())), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("dropdown", rect.y.to_bits())), hovered);
     p.bordered(rect, mix(t.surface, t.hover, hover), theme::RADIUS_SM, 1.0, t.border_strong);
     let mut text = p.layout(label, theme::LABEL, None);
     text.truncate(p.fonts, rect.w - 40.0);
@@ -325,7 +324,7 @@ pub fn control(row: Rect, width: f32) -> Rect {
 fn theme_card(p: &mut Painter, ui: &mut Ui, card: Rect, preview_h: f32, scheme: Scheme, selected: bool) -> bool {
     let t = p.theme;
     let hovered = ui.hovered(card);
-    let hover = ui.anim(id(("theme-card", scheme.key())), f32::from(u8::from(hovered)));
+    let hover = ui.anim(id(("theme-card", scheme.key())), hovered);
     let border = if selected { t.accent } else { mix(t.border, t.border_strong, hover) };
     p.bordered(card, t.surface, theme::RADIUS + 2.0, if selected { 2.0 } else { 1.0 }, border);
     preview(p, Rect::new(card.x + 8.0, card.y + 8.0, card.w - 16.0, preview_h), scheme.palette());

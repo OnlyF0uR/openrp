@@ -255,7 +255,7 @@ impl Fields {
         }
 
         let focused = !self.idle && self.focus == index;
-        let focus = ui.anim(id(("field", rect.x.to_bits(), index)), f32::from(u8::from(focused)));
+        let focus = ui.anim(id(("field", rect.x.to_bits(), index)), focused);
         p.bordered(rect, t.bg, theme::RADIUS_SM, 1.0, mix(t.border_strong, t.border_focus, focus));
         let editor = &self.editors[index];
         let selection = editor.selection();

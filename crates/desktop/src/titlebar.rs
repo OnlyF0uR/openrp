@@ -5,9 +5,9 @@
 
 use winit::window::{CursorIcon, ResizeDirection};
 
-use crate::paint::{Painter, Rect, fade};
+use crate::paint::{Painter, Rect, fade, mix};
 use crate::theme;
-use crate::ui::{Ui, icon};
+use crate::ui::{Ui, icon, id};
 
 /// Whether the app draws the window's buttons and edges itself: everywhere
 /// but macOS, whose own sit over its transparent title bar.
@@ -74,7 +74,8 @@ pub fn draw(p: &mut Painter, ui: &mut Ui, view: Rect, maximized: bool) -> Option
         return None;
     }
     let t = p.theme;
-    if let Some(Grab::Resize(direction)) = grab(view, ui.mouse, maximized) {
+    let grabbed = grab(view, ui.mouse, maximized);
+    if let Some(Grab::Resize(direction)) = grabbed {
         ui.cursor = resize_cursor(direction);
     }
     let mut clicked = None;
@@ -82,14 +83,14 @@ pub fn draw(p: &mut Painter, ui: &mut Ui, view: Rect, maximized: bool) -> Option
     for (i, command) in buttons.into_iter().enumerate() {
         let rect = Rect::new(view.right() - (3 - i) as f32 * BUTTON_W, view.y, BUTTON_W, theme::TITLE_HEIGHT);
         // Over every overlay: the window's buttons always answer.
-        let over = rect.contains(ui.mouse) && grab(view, ui.mouse, maximized).is_none();
-        let hover = ui.anim(crate::ui::id(("window-button", i)), f32::from(u8::from(over)));
+        let over = rect.contains(ui.mouse) && grabbed.is_none();
+        let hover = ui.anim(id(("window-button", i)), over);
         let ink = if command == Command::Close {
             p.rect(rect, fade(t.danger, hover), 0.0);
-            crate::paint::mix(t.text_muted, t.on_scrim, hover)
+            mix(t.text_muted, t.on_scrim, hover)
         } else {
             p.rect(rect, fade(t.hover, hover), 0.0);
-            crate::paint::mix(t.text_muted, t.text, hover)
+            mix(t.text_muted, t.text, hover)
         };
         let (cx, cy) = ((rect.x + rect.w * 0.5).round(), (rect.y + rect.h * 0.5).round());
         match command {

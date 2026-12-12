@@ -494,8 +494,7 @@ impl App {
         self.screen = Screen::Chat(Box::new(chat));
         self.load_models();
         if let Some(Store { worlds, characters, personas, portraits }) = self.library.clone() {
-            let proxy = self.proxy.clone();
-            self.spawn(move |_, _| {
+            self.spawn(move |_, proxy| {
                 let (worlds, world_errors) = report(worlds.list(), "worlds");
                 let (characters, character_errors) = report(characters.list(), "characters");
                 let (personas, persona_errors) = report(personas.list(), "personas");
@@ -1194,8 +1193,7 @@ impl App {
         // of images never decodes dozens at once.
         let mut wanted = self.images.take_wanted();
         if let Some(last) = wanted.pop() {
-            let proxy = self.proxy.clone();
-            self.spawn(move |_, _| {
+            self.spawn(move |_, proxy| {
                 for key in wanted {
                     let pixels = image::thumbnail(&key);
                     let _ = proxy.send_event(WorkerEvent::Thumbnail(key, pixels));

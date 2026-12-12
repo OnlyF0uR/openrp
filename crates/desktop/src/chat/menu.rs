@@ -541,10 +541,7 @@ impl Chat {
             let item = &content.items[index];
             let hovered = ui.hovered(row) && list.contains(ui.mouse);
             let keyed = self.menu_keyed && i == self.menu_pick;
-            let hover = ui.anim(
-                id(("picker", &content.title, &item.image, &item.label, i)),
-                f32::from(u8::from(hovered || keyed)),
-            );
+            let hover = ui.anim(id(("picker", &content.title, &item.image, &item.label, i)), hovered || keyed);
             p.rect(row, fade(t.hover, hover), theme::RADIUS);
             if item.selected {
                 p.bordered(row, fade(t.accent, 0.08), theme::RADIUS, 1.0, fade(t.accent, 0.6));
@@ -664,8 +661,8 @@ impl Chat {
 
         let list = Rect::new(area.x, area.y + header_h + pad, area.w, area.h - header_h - 2.0 * pad);
         if rows.is_empty() {
-            let empty = if content.items.is_empty() { content.empty.clone() } else { "Nothing matches.".to_owned() };
-            let mut text = p.layout(&empty, theme::SMALL, None);
+            let empty = if content.items.is_empty() { content.empty.as_str() } else { "Nothing matches." };
+            let mut text = p.layout(empty, theme::SMALL, None);
             text.truncate(p.fonts, list.w - 24.0);
             p.text(&text, list.x + 12.0, list.y + 7.0, t.text_muted);
             return None;
@@ -693,7 +690,7 @@ impl Chat {
             // The row Enter would pick is highlighted.
             let picked = (self.menu == Some(Menu::Commands) && i == self.command_pick)
                 || (searched && self.menu_keyed && i == self.menu_pick);
-            let hover = ui.anim(id(("menu", &content.header.0, i)), f32::from(u8::from(hovered || picked)));
+            let hover = ui.anim(id(("menu", &content.header.0, i)), hovered || picked);
             p.rect(row, fade(t.hover, hover), theme::RADIUS_SM);
 
             let centre = |layout: &TextLayout| row.y + (row.h - layout.height()) * 0.5;

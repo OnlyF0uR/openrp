@@ -12,7 +12,7 @@ use crate::app::Action;
 use crate::paint::{Painter, Rect};
 use crate::settings::{ROW_H, control, heading};
 use crate::theme;
-use crate::ui::{ButtonStyle, Ui, button, icon, row};
+use crate::ui::{ButtonStyle, Ui, button, icon, logo, row};
 
 /// Every release, with what it changed.
 const RELEASES: &str = "https://github.com/OnlyF0uR/openrp/releases";
@@ -94,7 +94,7 @@ pub fn draw(
     // The app itself: its mark, name and version.
     let card = Rect::new(x, top, width, 96.0);
     p.bordered(card, t.surface, theme::RADIUS, 1.0, t.border);
-    crate::ui::logo(p, Rect::new(card.x + 20.0, card.y + 20.0, 56.0, 56.0));
+    logo(p, Rect::new(card.x + 20.0, card.y + 20.0, 56.0, 56.0));
     p.label("OpenRP", theme::TITLE, card.x + 96.0, card.y + 24.0, t.text);
     let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
     p.label(version, theme::SMALL, card.x + 96.0, card.y + 54.0, t.text_muted);

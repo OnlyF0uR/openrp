@@ -308,8 +308,7 @@ impl Session {
         if self.version == 0 {
             // `reviewed` counted messages; it counts prompts now, which
             // deleting replies or summarising does not shift.
-            let read = &self.messages[..self.reviewed.min(self.messages.len())];
-            self.reviewed = read.iter().filter(|m| m.is_prompt()).count();
+            self.reviewed = self.messages.iter().take(self.reviewed).filter(|m| m.is_prompt()).count();
         }
         self.version = Self::VERSION;
     }

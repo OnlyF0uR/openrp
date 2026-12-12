@@ -13,6 +13,7 @@ use crate::markdown::{self, Align as ColumnAlign, Block, Inline};
 use crate::paint::{Color, Painter, Rect, fade};
 use crate::text::{BACKGROUND, FontId, Fonts, Run, STRIKE, Style, TextLayout, UNDERLINE};
 use crate::theme::{self, Palette};
+use crate::ui::{ButtonStyle, Ui};
 
 /// Ink slots used by document runs; see [`inks`].
 pub const INK_TEXT: u8 = 0;
@@ -347,7 +348,7 @@ impl Doc {
     pub fn draw(
         &mut self,
         p: &mut Painter,
-        ui: &mut crate::ui::Ui,
+        ui: &mut Ui,
         origin: (f32, f32),
         text: Color,
         interactive: bool,
@@ -376,7 +377,7 @@ impl Doc {
                     let button = Rect::new(x + w - 78.0, y + 4.0, 72.0, CODE_HEADER - 8.0);
                     // Only refuse clicks through the header onto a button scrolled beneath it.
                     let enabled = interactive || !ui.hovered(button);
-                    let clicked = crate::ui::button(p, ui, button, copy, crate::ui::ButtonStyle::Ghost, enabled);
+                    let clicked = crate::ui::button(p, ui, button, copy, ButtonStyle::Ghost, enabled);
                     if clicked {
                         event.copy_code = Some(*index);
                     }
@@ -712,7 +713,7 @@ fn code_window(origin: (f32, f32), piece: &TextPiece, frame_w: f32) -> Rect {
 /// block's number.
 fn scroll_code(
     p: &mut Painter,
-    ui: &mut crate::ui::Ui,
+    ui: &mut Ui,
     body: Rect,
     content_w: f32,
     state: (&mut f32, &mut Option<(usize, f32)>, usize),
