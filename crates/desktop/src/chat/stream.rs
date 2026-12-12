@@ -1152,10 +1152,12 @@ impl Chat {
         // add around them (their name, the user's next line) goes.
         let names = target.chat_partner().map(|m| m.name.clone()).zip(target.player.as_ref().map(|p| p.name.clone()));
         let message = &mut target.entries[index].message;
-        // More of a reply whose connection closed is cut off again, at a
-        // byte counted before any cleaning: it is left as it came.
-        let cut_short = active.extends.is_some() && matches!(result, Ok(false));
-        if let Some((partner, player)) = names.filter(|_| !message.compaction && result.is_ok() && !cut_short) {
+        // More of a reply is cleaned only once it is kept: one that failed
+        // or added nothing is cut off again, at a byte counted before any
+        // cleaning.
+        let grew = active.extends.is_none_or(|before| message.content.len() > before);
+        let kept = active.extends.is_none() || (grew && matches!(result, Ok(true)));
+        if let Some((partner, player)) = names.filter(|_| !message.compaction && result.is_ok() && kept) {
             message.content = tools::chat_text(&message.content, &partner, Some(&player));
         }
         let message = &target.entries[index].message;
@@ -1164,7 +1166,7 @@ impl Chat {
             Err(Error::Response { code: Some(code.to_owned()), message: message.to_owned() })
         };
         let nothing = match active.extends {
-            Some(before) => message.content.len() <= before,
+            Some(_) => !grew,
             None => message.content.is_empty() && message.tool_calls.is_empty(),
         };
         let result = match (result, active.incomplete.as_deref()) {

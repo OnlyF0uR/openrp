@@ -927,6 +927,14 @@ mod tests {
         chat.stream_end(job.conversation, job.stream, Ok(false), &mut actions);
         assert_eq!(chat.current().entries.last().unwrap().message.content, "Mira: Hi é");
         chat.current().retry = None;
+        // What it adds counts even when the cleaning takes more away.
+        chat.extend(&mut actions);
+        let Some(Action::Send(job)) = actions.pop() else { panic!("not sent") };
+        chat.stream_event(job.conversation, job.stream, text("ok"));
+        chat.stream_event(job.conversation, job.stream, openrp_core::StreamEvent::Completed(done.clone()));
+        chat.stream_end(job.conversation, job.stream, Ok(true), &mut actions);
+        let reply = &chat.current().entries.last().unwrap().message;
+        assert_eq!((reply.content.as_str(), reply.failed), ("Hi é ok", false));
         chat.current().entries.last_mut().unwrap().message.content = "Hi.".into();
 
         // The arrows swipe; past the last reply, a new one.
