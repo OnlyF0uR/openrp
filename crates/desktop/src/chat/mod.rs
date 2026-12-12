@@ -64,6 +64,14 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5.5";
 /// Longest a story's title gets, typed or taken from its first prompt.
 const TITLE_CHARS: usize = 80;
 
+/// The title a story gets from its first prompt, `text`: named by what is
+/// said, not by an out-of-character instruction.
+fn title_of(text: &str) -> String {
+    let said = tools::spoken(text);
+    let said = if said.is_empty() { tools::instructions(text) } else { said };
+    said.lines().next().unwrap_or_default().chars().take(TITLE_CHARS).collect()
+}
+
 /// Name of the platform's primary shortcut modifier.
 const PRIMARY_KEY: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
 
@@ -1344,10 +1352,7 @@ impl Chat {
             (conversation.model, conversation.reasoning) = latest;
         }
         if conversation.title.is_empty() {
-            // Named by what is said, not by an out-of-character instruction.
-            let said = tools::spoken(&text);
-            let said = if said.is_empty() { tools::instructions(&text) } else { said };
-            conversation.title = said.lines().next().unwrap_or_default().chars().take(TITLE_CHARS).collect();
+            conversation.title = title_of(&text);
         }
         conversation.entries.push(Entry::new(user_id, StoredMessage::new(Role::User, text)));
         let id = conversation.id;

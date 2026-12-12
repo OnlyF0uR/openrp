@@ -367,14 +367,17 @@ impl Chat {
         }
         conversation.forget(&turn);
         let start = turn.start;
+        let first_prompt = |entries: &[Entry]| {
+            let first = entries.iter().find(|e| e.message.role == Role::User);
+            first.map(|e| super::title_of(&e.message.content)).unwrap_or_default()
+        };
+        // A title that came from the first prompt follows the first one
+        // left; one the user typed stays.
+        let named_by_prompt = start == 0 && conversation.title == first_prompt(&conversation.entries);
         let cost: f64 = conversation.entries.drain(turn).map(|e| e.message.total_cost()).sum();
         carry_cost(conversation, start, cost);
-        if start == 0 {
-            // The title came from the first prompt.
-            let first = conversation.entries.iter().find(|e| e.message.role == Role::User);
-            conversation.title = first
-                .map(|e| e.message.content.lines().next().unwrap_or_default().chars().take(80).collect())
-                .unwrap_or_default();
+        if named_by_prompt {
+            conversation.title = first_prompt(&conversation.entries);
         }
         actions.push(Action::SaveSession(conversation.to_session()));
         self.selection = None;
@@ -540,6 +543,20 @@ mod tests {
         assert_eq!(conversation.title, "Bye.", "the title follows the first prompt left");
         assert_eq!(conversation.scene, "The lake.", "later turns build on it: nothing is undone");
         assert!(conversation.cast.iter().any(|m| m.name == "Rue"));
+
+        // The next title is what that prompt says, as if it had been the first.
+        let mut chat = story();
+        answer(&mut chat, "Hello.", RUE);
+        answer(&mut chat, "(whisper it) Bye.\n/ooc keep it short", LEAVES);
+        chat.delete_turn(0, &mut actions);
+        assert_eq!(chat.current().title, "Bye.");
+
+        let mut chat = story();
+        answer(&mut chat, "Hello.", RUE);
+        answer(&mut chat, "Bye.", LEAVES);
+        chat.current().title = "The long night".into();
+        chat.delete_turn(0, &mut actions);
+        assert_eq!(chat.current().title, "The long night", "a typed title stays");
     }
 
     #[test]
