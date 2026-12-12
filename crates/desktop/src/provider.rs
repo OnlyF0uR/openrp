@@ -1,7 +1,7 @@
 //! The provider form: the providers saved (the one in use, and those used
 //! before, switched to with a click), then the address and key of a new one,
 //! Anthropic's API or an OpenAI-compatible one, with presets for well-known
-//! ones. Sign-in and settings both show it.
+//! ones. The connect screen and the settings both show it.
 
 use arboard::Clipboard;
 use winit::event::KeyEvent;

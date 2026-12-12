@@ -115,7 +115,7 @@ pub struct Spotlight {
     scroll: f32,
     /// Query the rows were built for, to reset the selection when it changes.
     rows_for: String,
-    /// Query and time of the last edit, for debouncing content search.
+    /// Time of the last edit, for debouncing content search.
     edited: Option<f32>,
     /// Generation of the latest content search requested.
     generation: u64,

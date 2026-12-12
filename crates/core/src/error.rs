@@ -25,8 +25,8 @@ pub enum Error {
         /// (`Retry-After`), when it said.
         retry_after: Option<Duration>,
     },
-    /// A streamed response failed after it started (`response.failed` or an
-    /// `error` event). The server's codes: `server_error` and
+    /// A streamed response failed after it started (an `error` event or
+    /// chunk). The server's codes: `server_error` and
     /// `rate_limit_exceeded` are worth retrying, `context_length_exceeded`
     /// means the input must shrink, `invalid_request_error` is final.
     Response {

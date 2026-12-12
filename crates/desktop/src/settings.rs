@@ -141,9 +141,10 @@ impl SettingsView {
     }
 
     /// Draws the settings over `view`. `utility` names the background
-    /// model; `busy` says a reply is being written. Returns where that model's button is when it was clicked, to
-    /// open the model menu there, and whether the settings were left (the
-    /// close button, or a click outside them).
+    /// model; `busy` says a reply is being written. Returns where that
+    /// model's button is when it was clicked, to open the model menu there,
+    /// and whether the settings were left (the close button, or a click
+    /// outside them).
     #[allow(clippy::too_many_arguments, reason = "one argument per setting shown; a struct would only rename them")]
     pub fn draw(
         &mut self,

@@ -7,10 +7,11 @@
 //! someone the user plays, kept to start stories as. There are few
 //! of them and they are small, so listing reads every file; no index.
 //!
-//! Both can hold lore: [`LoreEntry`]s the model reads only while the story
-//! mentions one of their keys (or always, when constant), so a large setting
-//! costs context only where it matters. Characters also carry what character
-//! cards do (see `card.rs`): greetings that open a story and example dialogue.
+//! Worlds and characters can hold lore: [`LoreEntry`]s the model reads only
+//! while the story mentions one of their keys (or always, when constant), so
+//! a large setting costs context only where it matters. Characters also
+//! carry what character cards do (see `card.rs`): greetings that open a
+//! story and example dialogue.
 //!
 //! Portraits are the app's own copies of PNG, JPEG or WebP files, named
 //! `<id>.png` / `<id>.jpg` / `<id>.webp`, and shared: a story's cast copies them from the

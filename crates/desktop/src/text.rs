@@ -16,8 +16,9 @@ pub use crate::font::{FontId, Fonts};
 use crate::font::{Layer, is_cjk, is_emoji_joiner, is_invisible, is_regional_indicator};
 use crate::raster::Bitmap;
 
-/// Side length of the square R8 glyph atlas texture. 2048 is the largest
-/// size every backend (including GLES) guarantees.
+/// Side length of the two square atlas textures (glyphs in R8, images in
+/// RGBA8). 2048 is the largest size every backend (including GLES)
+/// guarantees.
 pub const ATLAS_SIZE: u32 = 2048;
 
 /// How a piece of text should look.
@@ -437,7 +438,7 @@ impl TextLayout {
     }
 
     /// The source byte range of each visual line, with its top `y` in
-    /// logical pixels. Used to draw selections.
+    /// logical pixels.
     pub fn line_spans(&self) -> impl Iterator<Item = (usize, usize, f32)> + '_ {
         self.lines
             .iter()
@@ -487,9 +488,9 @@ fn finish_line(glyphs: &[Glyph], start: usize, end: usize, byte_start: usize, by
 /// Where a rasterised glyph lives in the atlas, plus its bearing.
 #[derive(Clone, Copy, Debug)]
 pub struct AtlasEntry {
-    /// Texel rectangle in the atlas.
+    /// Left texel of its bitmap in the atlas.
     pub x: u16,
-    /// See `x`.
+    /// Top texel.
     pub y: u16,
     /// Bitmap width; zero for glyphs without ink.
     pub w: u16,
@@ -510,11 +511,12 @@ pub struct Upload {
     pub x: u32,
     /// Destination texel y.
     pub y: u32,
-    /// Width in texels (= bytes per row).
+    /// Width in texels.
     pub w: u32,
     /// Height in texels.
     pub h: u32,
-    /// Coverage values, row-major.
+    /// The texels, row-major: a byte of coverage each for glyphs, four
+    /// (RGBA) for images.
     pub data: Vec<u8>,
 }
 

@@ -1,8 +1,8 @@
 //! Font faces and fallback.
 //!
 //! Embedded: Inter (regular, semibold, italic) for UI and replies, Literata
-//! (regular, italic, semibold) for story prose, JetBrains Mono for code, and
-//! Twemoji for colour emoji. Scripts those don't cover
+//! (regular, italic, semibold) for story prose, JetBrains Mono for code,
+//! Lucide for icons and Twemoji for colour emoji. Scripts those don't cover
 //! (Chinese, Japanese, Korean, and so on) come from the operating system's
 //! fonts, loaded lazily the first time a character needs them.
 //!

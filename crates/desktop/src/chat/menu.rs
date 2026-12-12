@@ -1,5 +1,5 @@
-//! Drop-down menus: model and reasoning (above the composer toolbar),
-//! slash commands (above the composer), what to do with a cast member
+//! Drop-down menus: model and reasoning (below the Direction form's
+//! buttons), slash commands (above the composer), what to do with a cast member
 //! (beside their row's dots in the cast panel) and with a session
 //! (duplicate, export or delete, below its sidebar row's dots), the
 //! background model (from the settings page) and, on the library pages, the
@@ -107,7 +107,7 @@ fn search(items: &[MenuItem], query: &str) -> Vec<usize> {
 
 impl Chat {
     /// What `menu` shows now; `anchors` holds the composer card and the
-    /// cast strip's add button or open member's dots. The model and effort
+    /// cast panel's add button or open member's dots. The model and effort
     /// menus open from the Direction form's buttons, at `menu_anchor`.
     fn menu_content(&mut self, menu: Menu, anchors: [Rect; 2]) -> Content {
         let content = |anchor, width, below, header: (&str, &str), items| Content {

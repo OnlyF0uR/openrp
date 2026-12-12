@@ -3,7 +3,7 @@
 //! No web view and no UI framework: winit provides the window, wgpu draws
 //! every pixel through a single instanced SDF pipeline (`gpu.rs`,
 //! `shader.wgsl`), and the UI is immediate mode (`ui.rs`, `login.rs`,
-//! `chat.rs`, `settings.rs`), redrawn only when something changes.
+//! `chat/`, `settings.rs`), redrawn only when something changes.
 
 // Release builds are GUI apps on Windows: no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

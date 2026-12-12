@@ -1,11 +1,12 @@
-//! The character dialog. It asks who the user plays (a new story asks
-//! before it begins; the "You" chip edits them later): typed, or one of
-//! their personas picked with a click (a starred one is filled in at
-//! once), and what was typed can be saved as a persona. It also edits the
-//! story's cast: changing a member, creating one, or having the AI
-//! generate one, which then opens as a new member to review before it
-//! joins. It also sets the scene by hand (click it in the cast strip).
-//! Everything it changes belongs to the story only.
+//! A story's dialogs, all one form told apart by its [`Subject`]. It asks
+//! who the user plays (a new story asks before it begins; the cast panel's
+//! "You" row edits them later): typed, or one of their personas picked
+//! with a click (a starred one is filled in at once), and what was typed
+//! can be saved as a persona. It edits the story's cast: changing a member,
+//! creating one, or having the AI generate one, which then opens as a new
+//! member to review before it joins. It sets the scene by hand (click it in
+//! the cast panel) and the story's Direction, and lists its Memories. But
+//! for a persona saved from it, what it changes belongs to the story only.
 
 use arboard::Clipboard;
 use openrp_core::{CastMember, Creativity, Direction, Error, Length, Player, ToolCall, new_id, rename};
@@ -1402,14 +1403,14 @@ mod tests {
             "begun as the persona, portrait and all"
         );
 
-        // Past six, the rest are searched in a menu.
+        // Past [`PERSONA_CARDS`], the rest are searched in a menu.
         let more: Vec<openrp_core::Persona> = (0..8)
             .map(|i| openrp_core::Persona { id: format!("p{i}"), name: format!("P{i}"), ..Default::default() })
             .collect();
         chat.library_loaded(Vec::new(), Vec::new(), more, openrp_core::Portraits::at("p".into()));
         chat.edit_player();
-        let rue = chat.persona_choices().iter().position(|r| r.name == "P7").unwrap();
-        chat.play_as(rue);
+        let last = chat.persona_choices().iter().position(|r| r.name == "P7").unwrap();
+        chat.play_as(last);
         assert_eq!(chat.character_form().unwrap().fields.text(NAME), "P7");
         chat.character_form = None;
 

@@ -19,7 +19,7 @@ pub struct Instance {
     pub clip: [f32; 4],
     /// Fill (or glyph) colour, straight-alpha sRGB.
     pub color: [f32; 4],
-    /// Border colour.
+    /// Border colour; a gradient's bottom colour.
     pub color2: [f32; 4],
     /// Glyph or image atlas rectangle in texels.
     pub uv: [f32; 4],
@@ -279,8 +279,9 @@ impl Draw {
         // Unorm, not sRGB: texels are sRGB values like every other colour here.
         let images = texture("image atlas", wgpu::TextureFormat::Rgba8Unorm);
         let images_view = images.create_view(&wgpu::TextureViewDescriptor::default());
-        // Glyph quads land exactly on texels, so filtering never blends
-        // neighbours; linear only smooths float rounding error.
+        // Glyph and thumbnail quads land exactly on texels, so filtering
+        // only smooths float rounding error; a backdrop is stretched, and
+        // linear filtering is what blurs it.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas"),
             mag_filter: wgpu::FilterMode::Linear,

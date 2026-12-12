@@ -143,7 +143,7 @@ impl Chat {
 
     /// The impersonation's stream ended: what it cost goes with the next
     /// reply, a name it led with is dropped, and a failure is told. Returns
-    /// whether the server rejected our token.
+    /// whether the server rejected our API key.
     pub(super) fn impersonation_ended(&mut self, result: &Result<bool, Error>) -> bool {
         let Some(impersonation) = self.impersonation.take() else { return false };
         let cost = cost_of(&self.models, &impersonation.model, impersonation.charged);

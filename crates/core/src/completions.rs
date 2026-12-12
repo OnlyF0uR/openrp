@@ -1,6 +1,6 @@
 //! `POST /chat/completions` for OpenAI-compatible providers (OpenRouter,
-//! Inworld, local servers): the same [`ResponseRequest`] in and the same
-//! [`StreamEvent`]s out as the Responses API, translated both ways.
+//! Inworld, local servers): a [`ResponseRequest`] in and [`StreamEvent`]s
+//! out, as for the Messages API (`messages.rs`), translated both ways.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -219,7 +219,7 @@ impl Chunks {
         }
     }
 
-    /// The finished reply, in the Responses API's terms.
+    /// The finished reply.
     fn completion(&mut self) -> Completion {
         let tool_calls = std::mem::take(&mut self.calls)
             .into_iter()

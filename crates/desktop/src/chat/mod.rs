@@ -1,8 +1,10 @@
 //! Main screen: sidebar of saved sessions, messages, composer, menus,
-//! Spotlight, the settings (a modal) and the worlds and characters pages.
+//! Spotlight, the settings (a modal) and the worlds, characters and
+//! personas pages.
 //!
-//! A session is a story played in a world: Play on a world starts one, and
-//! its cast (characters present or absent) lives in `cast.rs`.
+//! A session is a story played in a world (Play on a world starts one, and
+//! its cast, characters present or absent, lives in `cast.rs`) or a chat
+//! with one character.
 //!
 //! The screen never touches the disk or network itself: it emits [`Action`]s
 //! (send, save, …) that the app carries out on worker threads, and receives
@@ -216,7 +218,7 @@ impl ReasoningView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Chat,
-    /// The worlds or characters page.
+    /// The worlds, characters or personas page.
     Library(Kind),
 }
 
@@ -754,7 +756,7 @@ pub struct Chat {
     play_character: String,
     /// The AI writing the user's next message into the composer.
     impersonation: Option<impersonate::Impersonation>,
-    /// The worlds and characters pages.
+    /// The worlds, characters and personas pages.
     library: LibraryView,
     /// The user showed (`true`) or hid the cast panel; `None` shows it
     /// whenever there is room beside the story.
@@ -1283,7 +1285,7 @@ impl Chat {
         self.models = models;
     }
 
-    /// Cancels every running stream (used on sign-out).
+    /// Cancels every running stream (the provider is being left).
     pub fn cancel_all(&mut self) {
         self.stop_impersonating();
         for conversation in &mut self.conversations {

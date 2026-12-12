@@ -230,6 +230,9 @@ fn reply_ends(entries: &[Entry]) -> Vec<Option<usize>> {
 }
 
 impl Chat {
+    /// Draws the open conversation's messages in `view`, scrolled, and
+    /// handles what the pointer does to them: selecting text, links, and
+    /// the buttons under a message.
     pub(super) fn draw_messages(&mut self, p: &mut Painter, ui: &mut Ui, view: Rect, actions: &mut Vec<Action>) {
         let t = p.theme;
         let (x, width) = Self::column(view);
@@ -1117,7 +1120,7 @@ fn selected_range(
 }
 
 /// The opening of a story in a world nobody wrote in yet: the world's
-/// name and picture (`story`), and how a story begins.
+/// `name` and picture (at `path`), and how a story begins.
 fn draw_empty(p: &mut Painter, view: Rect, (name, path): (&str, Option<&str>)) {
     let t = p.theme;
     let cx = view.x + view.w * 0.5;

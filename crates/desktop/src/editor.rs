@@ -1,8 +1,7 @@
 //! Text-editing state for input fields, independent of rendering.
 //!
-//! Positions are byte offsets that always sit on `char` boundaries.
-//! ponytail: movement is per `char`, not per grapheme cluster; combined
-//! emoji or accents need two presses. Add `unicode-segmentation` if it matters.
+//! Positions are byte offsets that always sit on `char` boundaries; the
+//! caret moves by user-perceived character (see `cluster_end` for its limit).
 
 use std::ops::Range;
 

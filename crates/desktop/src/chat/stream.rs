@@ -14,7 +14,7 @@
 //! user plays and the whole cast, with their example dialogue and the lore
 //! that always holds), so providers can cache it with the history after it;
 //! the story state that changes every turn (the scene, who is in it, the lore
-//! the latest turns mention, memories, the author's note) rides on the latest
+//! the latest turns mention, memories, the user's direction) rides on the latest
 //! message only and is never saved (see [`story_state`]). Cards' `{{user}}`
 //! and `{{char}}` are filled in as both are written.
 //!
@@ -1123,7 +1123,7 @@ impl Chat {
     }
 
     /// Finishes a stream: saves the reply, retries, or shows why it failed.
-    /// Returns `true` if the server rejected our token.
+    /// Returns `true` if the server rejected our API key.
     pub fn stream_end(
         &mut self,
         conversation: u64,

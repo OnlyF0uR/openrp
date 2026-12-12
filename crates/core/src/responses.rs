@@ -1,5 +1,6 @@
 //! Streamed replies: text messages, function tools and their results, sent
-//! to the provider with Chat Completions (see `completions.rs`).
+//! to the provider with Chat Completions (`completions.rs`) or Anthropic's
+//! Messages API (`messages.rs`).
 
 use std::io::{BufRead, Read as _};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -130,8 +131,8 @@ pub enum StreamEvent {
     Text(String),
     /// A chunk of the model's reasoning, for servers that stream it.
     Reasoning(String),
-    /// A keep-alive from the server; it sends one every 15 seconds while the
-    /// model works, so a silent connection means a dead one.
+    /// A keep-alive from the server, sent while the model works, so a
+    /// silent connection means a dead one.
     Ping,
     /// The model started writing a tool call. `index` identifies it in the
     /// [`StreamEvent::ToolCallDelta`]s that follow.
@@ -173,8 +174,8 @@ pub struct ResponseRequest<'a> {
     pub model: &'a str,
     /// Optional system/developer instructions.
     pub instructions: Option<&'a str>,
-    /// Reasoning effort (`none`, `low`, `medium`, `high`); `None` leaves it
-    /// to the model.
+    /// Reasoning effort, one the model lists (`low`, `high`, `max`…); `None`
+    /// leaves it to the model.
     pub reasoning: Option<&'a str>,
     /// Conversation so far, oldest first.
     pub input: &'a [InputItem],
@@ -203,8 +204,8 @@ impl Client {
     ///
     /// Returns `Ok(true)` when the response completed (or was cut short, see
     /// [`Completion::incomplete`]) and `Ok(false)` when `cancel` was raised or
-    /// the stream ended early. `cancel` is checked between SSE lines, which
-    /// arrive at least every 15 seconds thanks to the server's keep-alives.
+    /// the stream ended early. `cancel` is checked between SSE lines, the
+    /// server's keep-alives among them.
     ///
     /// # Errors
     /// Network failures, non-success statuses, and failures reported inside

@@ -17,6 +17,7 @@
 //!   without a description gets one.
 //! * `update_character`: a member gets a new name (the old one stays an
 //!   alias, so earlier turns still mean them) or a new description.
+//! * `remember`: a fact joins the story's memories.
 //!
 //! Names in calls are matched loosely (see `names.rs`): case, a first name
 //! or a former name all find the character, and the model is told the name
@@ -26,10 +27,10 @@
 //! introduced is reported instead, and the next request makes the model
 //! call `create_character` for them (see `stream.rs`).
 //!
-//! The cast strip's Generate asks a separate generator for one character;
+//! The cast panel's Generate asks a separate generator for one character;
 //! its only tool is `create_character` (see [`generator_prompt`]).
 //!
-//! Both run instantly on the UI thread: they only read or change the story.
+//! All run instantly on the UI thread: they only read or change the story.
 //! A reply shows as [`Part`]s: a bubble per message (a character's messages
 //! in a row share one) and short notes for scene
 //! changes. They update while the model writes them, from arguments that
@@ -690,9 +691,10 @@ impl Scripts {
         Self(seen)
     }
 
-    /// Whether `text` is mostly letters of scripts the story never uses:
-    /// a small model that lost its way ("}UMNS" then a paragraph of Arabic in
-    /// an English story). A foreign word or name in a sentence is not.
+    /// Whether a quarter or more of the letters of `text`, and at least
+    /// [`FOREIGN_LETTERS`], are of scripts the story never uses: a small
+    /// model that lost its way ("}UMNS" then a paragraph of Arabic in an
+    /// English story). A foreign word or name in a sentence is not.
     #[must_use]
     pub fn garbled(&self, text: &str) -> bool {
         if self.0.is_empty() {

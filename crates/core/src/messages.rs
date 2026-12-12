@@ -238,7 +238,7 @@ impl Blocks {
         }
     }
 
-    /// The finished reply, in the Responses API's terms.
+    /// The finished reply.
     fn completion(&mut self) -> Completion {
         let mut usage = self.usage;
         // OpenRP's input counts the cached tokens too.

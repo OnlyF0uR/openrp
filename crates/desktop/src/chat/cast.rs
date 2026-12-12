@@ -6,7 +6,7 @@
 //! The cast panel, beside the story (or over it, in a narrow window; the
 //! header's Cast button shows and hides it), holds everything the story is
 //! made of: the world's banner, the scene (set by the model, or by clicking
-//! it), the buttons opening the memories and the author's note, who the user
+//! it), the buttons opening the memories and the direction, who the user
 //! plays, and the cast, in the scene and elsewhere. Clicking a member moves
 //! them into the scene or out of it; their ⋯ menu edits them, stores them
 //! in Characters or deletes them (see `dialog.rs`). Its footer opens the
@@ -163,7 +163,7 @@ impl Chat {
 
     /// The story state sent after the latest message of conversation `id`:
     /// its scene, who is in it, the lore its latest turns mention, memories
-    /// and author's note. `None` outside a story.
+    /// and direction. `None` outside a story.
     pub(super) fn state(&self, id: u64) -> Option<String> {
         let conversation = self.conversations.iter().find(|c| c.id == id)?;
         if !conversation.roleplay() {

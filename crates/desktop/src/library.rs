@@ -216,7 +216,7 @@ pub struct Story {
     pub updated: u64,
 }
 
-/// A world or character as the app shows it.
+/// A world, character or persona as the app shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Record {
     /// Identifier, also its file name.
@@ -350,7 +350,6 @@ impl Record {
         }
     }
 
-    /// The action that saves this record as a `kind`.
     /// The world this record holds, as it is saved.
     #[must_use]
     pub fn world(&self) -> World {
@@ -370,6 +369,7 @@ impl Record {
         }
     }
 
+    /// The action that saves this record as a `kind`.
     fn save_action(&self, kind: Kind) -> Action {
         match kind {
             Kind::World => Action::SaveWorld(self.world()),
@@ -674,8 +674,8 @@ impl Form {
 /// the tags and favourites chosen, and the records' revision.
 type FilterKey = (Kind, String, Vec<String>, bool, u64);
 
-/// State of the worlds and characters pages, and the records everything
-/// else looks up.
+/// State of the worlds, characters and personas pages, and the records
+/// everything else looks up.
 #[derive(Default)]
 pub struct LibraryView {
     worlds: Vec<Record>,
@@ -1031,7 +1031,7 @@ impl LibraryView {
         actions.push(record.save_action(kind));
     }
 
-    /// Stores a story's cast member as library character `id`: updates the
+    /// Stores a story's cast member as a library character: updates the
     /// one it was cast from (keeping its greetings, tags and star), or adds
     /// a new one.
     pub fn store_character(&mut self, member: &openrp_core::CastMember, actions: &mut Vec<Action>) {
@@ -1056,7 +1056,7 @@ impl LibraryView {
         self.put(Kind::Character, record, actions);
     }
 
-    /// Opens the form of record `id`, as clicking its card does: its draft,
+    /// Opens the form of record `id`, as its card's Edit does: its draft,
     /// if one was left. A form open with unsaved changes becomes a draft.
     pub fn open_form(&mut self, kind: Kind, id: &str) {
         if self.form.as_ref().is_some_and(|f| f.kind == kind && f.id == id) {

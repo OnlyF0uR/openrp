@@ -1,5 +1,5 @@
 //! Home: what a new conversation shows before it is anything. Two ways in,
-//! side by side: chat one-on-one with a character (their portraits, the
+//! one row under the other: chat one-on-one with a character (their portraits, the
 //! favourites and those chatted with lately first; a click opens the latest
 //! chat with them or starts one), or play a story in a world with a whole
 //! cast (its pictures; a click starts one). Each row ends in its library

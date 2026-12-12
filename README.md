@@ -134,9 +134,9 @@ cargo clippy --workspace --all-targets
   case and punctuation, by a name they had before, or by part of their name when only one
   character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Letters of
   a script nobody's name is written in, glued onto a name (small Gemini models write
-  "Lyra파트" for Lyra), are dropped when nothing else matches. A scene, words or action written
-  mostly in a script the story never uses (a small model that lost its way into a paragraph of
-  Arabic in an English story) is dropped before it is saved, and the model told to keep to the
+  "Lyra파트" for Lyra), are dropped when nothing else matches. A scene, words or action with a
+  quarter or more of its letters in a script the story never uses (a small model that lost its
+  way into a paragraph of Arabic in an English story) is dropped before it is saved, and the model told to keep to the
   story's language; a foreign word or name in a sentence stays. Renaming a
   character (yours, or a cast member, in its dialog) keeps the old name as an alias, so earlier
   turns still mean them and nobody is cast twice. The model renames or redescribes a member
@@ -193,7 +193,7 @@ cargo clippy --workspace --all-targets
   search, Esc clears it). Regenerating or deleting the reply that remembered something forgets it
   again. Every 8 prompts a separate request reads the turns since the last time and revises the
   memories: it drops those the turns made outdated, merges related ones and adds what the story
-  must not forget (Memory shows "…" while it works; it is billed with the next reply). One that fails or takes over three minutes leaves its turns for the next review.
+  must not forget (Memories shows "…" while it works; it is billed with the next reply). One that fails or takes over three minutes leaves its turns for the next review.
   `/memorize` runs it at once.
 - **Direction and OOC**: **Direction** in the cast panel (or `/note`) sets how the story is told:
   its **Model** and **Thinking** (reasoning effort; an effort the model does not take is its
@@ -234,8 +234,9 @@ cargo clippy --workspace --all-targets
   again. A world's private comment and star are not written into the file. A file from a newer
   version of the app is refused rather than half read.
 - **Slash commands** in the composer, completed as you type (Tab completes, Enter runs, Esc
-  dismisses): `/impersonate`, `/note`, `/memory`, `/memorize`, `/duplicate`, `/frame`, and
-  `/clear`, which deletes the open story and starts it over in the same world, cast and note.
+  dismisses): `/continue` (in a chat), `/impersonate`, `/note`, `/memory`, `/memorize`,
+  `/duplicate`, `/frame`, and `/clear`, which deletes the open story and starts it over in the
+  same world, cast and note.
 - **Emoji and CJK**: colour emoji (Twemoji), and Chinese, Japanese and Korean text through the
   operating system's fonts, with input-method (IME) support for typing them.
 - **Looks**: the app draws its own title bar in the scheme's colours (drag it to move the
@@ -277,9 +278,9 @@ cargo clippy --workspace --all-targets
 - **The window remembers** its size and whether it was maximized.
 - **Zoom** (Ctrl/Cmd + and -, Ctrl/Cmd+0 resets): everything grows or shrinks, from 50% to 200%,
   in steps of 10%; kept for the next start.
-- **Problems are shown, not lost**: a story that could not be saved or read, or a model list
-  that failed to load (retried by itself), shows as a notice under the header, with the data
-  folder a click away. Everything is also logged to `~/.openrp/desktop.log` (started anew past
+- **Problems are shown, not lost**: a story that could not be saved or read shows as a notice
+  under the header, with the data folder a click away; a model list that failed to load
+  (retried by itself) says why in the model menu. Everything is also logged to `~/.openrp/desktop.log` (started anew past
   1 MiB, the previous kept as `desktop.log.old`): each start, and each failed reply with its
   model, the error and the shape of what was sent (who wrote each item, which tools were called
   and whether they were signed), never the story's words or the key. An error with a body the
@@ -333,8 +334,9 @@ cargo clippy --workspace --all-targets
   `chat/partner.rs` shows a chat's character (the introduction atop it, its header actions);
   `chat/stream.rs` streams replies, builds the story and chat prompts, retries failed requests and
   compacts long conversations.
-- `spotlight.rs`, `settings.rs`, `login.rs`: the other surfaces; `update.rs`: the About page and
-  its updater.
+- `spotlight.rs`, `settings.rs`, `login.rs`: the other surfaces; `provider.rs`: the provider
+  form the connect screen and the settings share; `update.rs`: the About page and its updater;
+  `titlebar.rs`: the window's own title bar.
 - `library.rs`: the Worlds, Characters and Personas pages (a grid of picture cards; filter, tags, favourites, card import), their
   form with its sections (greetings, example dialogue, lore) and portraits.
 - `chat/cast.rs`: Play and chats with a character (`Chat::chat_with`), a story's cast panel and

@@ -40,7 +40,7 @@ const LIST_INDENT: f32 = 24.0;
 const CODE_HEADER: f32 = 32.0;
 /// Inner padding of code blocks.
 const CODE_PAD: f32 = 12.0;
-/// Code font size.
+/// Style of the text in code blocks.
 const CODE_STYLE: Style = Style::mono(13.0);
 
 /// A selectable run of text at a position inside the document.

@@ -36,8 +36,8 @@ pub struct Config {
     pub providers: Vec<(String, Option<String>)>,
     /// Identifier of the model used for new messages.
     pub model: Option<String>,
-    /// Reasoning effort for new messages (`none`, `low`, `medium`, `high`);
-    /// absent means the model's default.
+    /// Reasoning effort for new messages, one the model lists (`low`,
+    /// `high`, `max`…); absent means the model's default.
     pub reasoning: Option<String>,
     /// Colour scheme name, interpreted by the app.
     pub theme: Option<String>,

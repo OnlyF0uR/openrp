@@ -20,7 +20,7 @@ use crate::text::{Fonts, GlyphAtlas};
 use crate::theme::Scheme;
 use crate::ui::Ui;
 
-/// Logical size of every snapshot, drawn at a scale of one.
+/// Logical size of every snapshot.
 const SIZE: (u32, u32) = (1440, 900);
 
 /// A fractional display scale (Windows' 125 %), at which shapes, clips and
@@ -355,7 +355,7 @@ fn chat_session() -> Session {
     }
 }
 
-/// A chat with one character, open, with their profile in the panel.
+/// A chat with one character, open.
 fn chat(dir: &Path) -> Chat {
     let mut chat = home(dir);
     let id = chat.conversations.iter().find(|c| c.session_id == "c").map(|c| c.id).expect("the chat is listed");

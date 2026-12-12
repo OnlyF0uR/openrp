@@ -250,7 +250,7 @@ pub enum Action {
     SetUtilityModel(Option<String>),
     /// Show `~/.openrp/sessions` in the file manager.
     OpenDataDir,
-    /// Open a link from a reply in the browser.
+    /// Open a link (from a reply, or the app's own to its releases) in the browser.
     OpenLink(String),
     /// Look for a newer version, or download one.
     Update(update::Job),

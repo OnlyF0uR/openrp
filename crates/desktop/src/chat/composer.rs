@@ -30,7 +30,7 @@ const MAX_LINES: usize = 8;
 pub(super) enum Command {
     /// Deletes the open chat and starts over.
     Clear,
-    /// Opens the story's author's note.
+    /// Opens the story's Direction.
     Note,
     /// Opens the story's memories.
     Memory,

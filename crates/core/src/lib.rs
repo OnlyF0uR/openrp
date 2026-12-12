@@ -5,10 +5,13 @@
 //! * [`Config`]: the user's settings in `~/.openrp/config.toml`.
 //! * [`SessionStore`]: saved conversations in `~/.openrp/sessions/`.
 //! * [`Library`]: [`World`]s, [`Character`]s and [`Persona`]s in
-//!   `~/.openrp/worlds/`, `~/.openrp/characters/` and `~/.openrp/personas/`, and character cards and lorebooks to share
-//!   them with other roleplay apps.
+//!   `~/.openrp/worlds/`, `~/.openrp/characters/` and `~/.openrp/personas/`,
+//!   and character cards and lorebooks to share them with other roleplay
+//!   apps.
 //! * [`write_story`] and [`read_story`]: a story as one file, with its world
 //!   and portraits, to back up or take to another computer.
+//! * [`update`]: finding a newer release, checking its signature and moving
+//!   it in.
 //!
 //! All network calls are blocking; run them off the UI thread.
 
