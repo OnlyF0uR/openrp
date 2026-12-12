@@ -1013,7 +1013,7 @@ fn speaker(
     };
     let ink = theme::character_color(&p.theme, shown, color);
     let face = Rect::new(x, top, AVATAR, AVATAR);
-    let path = if image.is_empty() { None } else { library.portrait_path(image) };
+    let path = library.portrait_path(image);
     portrait(p, path.as_deref(), (shown, color), face, AVATAR * 0.5);
     let ring = Rect::new(face.x - 3.0, face.y - 3.0, face.w + 6.0, face.h + 6.0);
     p.bordered(ring, [0.0; 4], ring.w * 0.5, 1.5 + glow, fade(ink, 0.45 + 0.55 * glow));

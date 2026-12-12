@@ -182,7 +182,7 @@ impl Chat {
         }
         let click = match tile {
             Tile::Record(record, kind) => {
-                let path = self.library.portrait_path(&record.portrait).filter(|_| !record.portrait.is_empty());
+                let path = self.library.portrait_path(&record.portrait);
                 portrait(p, path.as_deref(), (&record.name, &record.color), card, radius);
                 let band = Rect::new(card.x, card.bottom() - BAND, card.w, BAND);
                 let saved = p.push_clip(band);

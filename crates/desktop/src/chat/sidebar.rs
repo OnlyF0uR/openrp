@@ -115,7 +115,7 @@ impl Chat {
             let partner = conversation.face();
             let (name, about) = if let Some(partner) = &partner {
                 // A chat is named after who it is with; its first words follow.
-                let picture = self.library.portrait_path(&partner.portrait).filter(|_| !partner.portrait.is_empty());
+                let picture = self.library.portrait_path(&partner.portrait);
                 portrait(p, picture.as_deref(), (&partner.name, &partner.color), face, 15.0);
                 let ink = theme::character_color(&t, &partner.name, &partner.color);
                 let ring = Rect::new(face.x - 1.5, face.y - 1.5, face.w + 3.0, face.h + 3.0);

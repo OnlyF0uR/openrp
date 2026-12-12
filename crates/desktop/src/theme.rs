@@ -94,7 +94,7 @@ impl Palette {
 }
 
 /// Near-black, lit only by white: the default.
-pub const BLACK: Palette = Palette {
+const BLACK: Palette = Palette {
     bg: hex(0x121212),
     panel: hex(0x080808),
     surface: hex(0x1A1A1A),
@@ -120,7 +120,7 @@ pub const BLACK: Palette = Palette {
 };
 
 /// Clean white with ink-black controls.
-pub const WHITE: Palette = Palette {
+const WHITE: Palette = Palette {
     bg: hex(0xFFFFFF),
     panel: hex(0xF4F4F5),
     surface: hex(0xFFFFFF),
@@ -146,7 +146,7 @@ pub const WHITE: Palette = Palette {
 };
 
 /// Warm cream and sepia with a copper accent: light, with little blue.
-pub const AMBER: Palette = Palette {
+const AMBER: Palette = Palette {
     bg: hex(0xF8F3EA),
     panel: hex(0xEFE8DC),
     surface: hex(0xFDF9F2),

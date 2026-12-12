@@ -459,7 +459,7 @@ impl Chat {
             let hover = ui.anim(id("cast-you"), f32::from(u8::from(hovered)));
             p.rect(row, fade(t.hover, hover), theme::RADIUS);
             let note = persona_note.filter(|n| !n.is_empty()).unwrap_or_else(|| "Your character".to_owned());
-            let path = if player.portrait.is_empty() { None } else { self.library.portrait_path(&player.portrait) };
+            let path = self.library.portrait_path(&player.portrait);
             person(p, row, (&player.name, &player.color, path.as_deref(), &note), (true, row.right() - 8.0));
             if hovered {
                 ui.cursor = CursorIcon::Pointer;
@@ -513,7 +513,7 @@ impl Chat {
                 let text_right = if controls { dots.x - 6.0 } else { row.right() - 8.0 };
                 let summary =
                     member.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("No description yet");
-                let path = if member.portrait.is_empty() { None } else { self.library.portrait_path(&member.portrait) };
+                let path = self.library.portrait_path(&member.portrait);
                 person(p, row, (&member.name, &member.color, path.as_deref(), summary), (here, text_right));
                 if controls {
                     let on_dots = ui.hovered(dots);
@@ -891,12 +891,8 @@ mod tests {
         // The reply streams in as text; what small models add around it goes.
         let text = "Mira: *pours two* On the house.\n\nGale: Thanks!".to_owned();
         chat.stream_event(job.conversation, job.stream, openrp_core::StreamEvent::Text(text));
-        let done = openrp_core::Completion {
-            usage: openrp_core::Usage::new(5, 5),
-            reasoning: String::new(),
-            tool_calls: Vec::new(),
-            incomplete: None,
-        };
+        let done =
+            openrp_core::Completion { usage: openrp_core::Usage::new(5, 5), tool_calls: Vec::new(), incomplete: None };
         chat.stream_event(job.conversation, job.stream, openrp_core::StreamEvent::Completed(done.clone()));
         chat.stream_end(job.conversation, job.stream, Ok(true), &mut actions);
         let reply = &chat.current().entries.last().unwrap().message;

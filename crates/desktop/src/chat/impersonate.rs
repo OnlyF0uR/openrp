@@ -47,12 +47,7 @@ impl Chat {
     /// now: a story begun, loaded, with nothing on its way.
     pub(super) fn can_impersonate(&self) -> bool {
         self.conversations.iter().find(|c| c.id == self.current).is_some_and(|c| {
-            c.roleplay()
-                && c.player.is_some()
-                && c.load == Load::Loaded
-                && !c.busy()
-                && c.playable()
-                && self.impersonation.is_none()
+            c.roleplay() && c.player.is_some() && c.load == Load::Loaded && !c.busy() && self.impersonation.is_none()
         })
     }
 
@@ -141,7 +136,6 @@ impl Chat {
                 self.composer.insert(delta);
                 self.selection = None;
             }
-            StreamEvent::Charged(usage) => impersonation.charged = usage,
             StreamEvent::Completed(completion) => impersonation.charged = completion.usage,
             _ => {}
         }

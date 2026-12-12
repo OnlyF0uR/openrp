@@ -31,8 +31,6 @@ use crate::ui::{ButtonStyle, Ui, button, edit_key, icon, id};
 
 /// Height of a menu's row.
 const ROW_H: f32 = 30.0;
-/// Side of a row's portrait.
-const FACE: f32 = 22.0;
 /// Height of a picker's row.
 const PICK_H: f32 = 70.0;
 /// Side of a portrait in a picker.
@@ -683,7 +681,6 @@ impl Chat {
         }
         self.menu_scroll = self.menu_scroll.clamp(0.0, (content_h - list.h).max(0.0));
 
-        let faces = content.items.iter().any(|item| item.face);
         let clip = p.push_clip(list);
         let mut chosen = None;
         for (i, &index) in rows.iter().enumerate() {
@@ -700,14 +697,7 @@ impl Chat {
             p.rect(row, fade(t.hover, hover), theme::RADIUS_SM);
 
             let centre = |layout: &TextLayout| row.y + (row.h - layout.height()) * 0.5;
-            // People and worlds show their portrait (or initial); every
-            // label in such a list lines up after it.
-            let face = Rect::new(row.x + 6.0, row.y + (ROW_H - FACE) * 0.5, FACE, FACE);
-            let label_x = if faces { face.right() + 10.0 } else { row.x + 24.0 };
-            if item.face {
-                let path = self.library.portrait_path(&item.image);
-                portrait(p, path.as_deref(), (&item.label, &item.color), face, FACE * 0.5);
-            }
+            let label_x = row.x + 24.0;
             if item.selected {
                 p.mark_centered("✓", theme::SMALL, Rect::new(row.x + 4.0, row.y, 16.0, row.h), t.accent);
             }

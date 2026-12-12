@@ -42,7 +42,7 @@ impl Chat {
     pub(super) fn intro(&self) -> Option<Intro> {
         let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
         let partner = conversation.chat_partner()?;
-        let path = (!partner.portrait.is_empty()).then(|| self.library.portrait_path(&partner.portrait)).flatten();
+        let path = self.library.portrait_path(&partner.portrait);
         Some(Intro {
             name: partner.name.clone(),
             color: partner.color.clone(),

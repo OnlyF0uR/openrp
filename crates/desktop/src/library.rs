@@ -76,11 +76,11 @@ const CHIP_H: f32 = 26.0;
 /// Most tags offered as chips; chosen ones always show.
 const TAG_CHIPS: usize = 12;
 /// Longest name, in chars.
-pub const NAME_LIMIT: usize = 80;
+const NAME_LIMIT: usize = 80;
 /// Longest list of tags or keys, in chars.
 const LIST_LIMIT: usize = 1000;
 /// Smallest height of a description field.
-pub const DESCRIPTION_MIN_H: f32 = 220.0;
+const DESCRIPTION_MIN_H: f32 = 220.0;
 /// Longest comment, in chars.
 const COMMENT_LIMIT: usize = 300;
 /// The form's fields: name, tags, comment, description and example
@@ -495,11 +495,11 @@ impl Form {
             [false, true, true, true, true],
         );
         for greeting in &record.greetings {
-            fields.insert_field(fields.count(), text_editor(greeting), true);
+            fields.insert_field(fields.count(), text_editor(greeting));
         }
         for entry in &record.lore {
-            fields.insert_field(fields.count(), list_editor(&entry.keys), true);
-            fields.insert_field(fields.count(), text_editor(&entry.content), true);
+            fields.insert_field(fields.count(), list_editor(&entry.keys));
+            fields.insert_field(fields.count(), text_editor(&entry.content));
         }
         fields.focus(NAME);
         let mut form = Self {
@@ -602,7 +602,7 @@ impl Form {
 
     /// Adds an empty greeting, focused, and shows it.
     fn add_greeting(&mut self) {
-        self.fields.insert_field(Self::greeting(self.greetings), text_editor(""), true);
+        self.fields.insert_field(Self::greeting(self.greetings), text_editor(""));
         self.greetings += 1;
         self.show(Section::Greetings);
     }
@@ -612,8 +612,8 @@ impl Form {
         let first = self.lore_keys(self.constant.len());
         for entry in entries {
             let at = self.lore_keys(self.constant.len());
-            self.fields.insert_field(at, list_editor(&entry.keys), true);
-            self.fields.insert_field(at + 1, text_editor(&entry.content), true);
+            self.fields.insert_field(at, list_editor(&entry.keys));
+            self.fields.insert_field(at + 1, text_editor(&entry.content));
             self.constant.push(entry.constant);
         }
         self.fields.focus(first);

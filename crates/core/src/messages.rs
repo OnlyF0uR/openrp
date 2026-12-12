@@ -29,7 +29,7 @@ pub(crate) fn stream(
 ) -> Result<bool> {
     let response = client.post("/messages", &body(request)).map_err(overflow)?;
     let mut blocks = Blocks::default();
-    let done = read_events(response, cancel, on_event, |event, on_event| blocks.event(&event.data, on_event))?;
+    let done = read_events(response, cancel, on_event, |data, on_event| blocks.event(data, on_event))?;
     if done {
         on_event(StreamEvent::Completed(blocks.completion()));
     }
@@ -266,7 +266,7 @@ impl Blocks {
             Some("refusal") => Some("refusal".to_owned()),
             _ => None,
         };
-        Completion { usage, reasoning: String::new(), tool_calls, incomplete }
+        Completion { usage, tool_calls, incomplete }
     }
 }
 

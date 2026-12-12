@@ -477,25 +477,7 @@ fn stage(part: &Path, release: &Release, target: &Target) -> Result<PathBuf, Str
     if inside.exists() { Ok(inside) } else { Err("The new version's archive does not hold the app.".into()) }
 }
 
-impl Release {
-    /// A release of `version` that names no file, for showing one (the
-    /// app's pictures of itself): downloading it fails.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn unnamed(version: Version) -> Self {
-        Self { version, name: String::new(), size: 0, sha256: Vec::new() }
-    }
-}
-
 impl Staged {
-    /// A download of `version` that is nowhere, for showing one (the app's
-    /// pictures of itself): installing it fails.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn nowhere(version: Version) -> Self {
-        Self { version, target: PathBuf::new(), fresh: PathBuf::new() }
-    }
-
     /// Moves the new version to where the app runs from, and the running
     /// one aside; a running program keeps working from the file it was
     /// started from. Returns what to start ([`relaunch`]).

@@ -25,7 +25,7 @@ pub(crate) fn stream(
 ) -> Result<bool> {
     let response = client.post("/chat/completions", &body(request, client.google))?;
     let mut chunks = Chunks::default();
-    let done = read_events(response, cancel, on_event, |event, on_event| chunks.data(&event.data, on_event))?;
+    let done = read_events(response, cancel, on_event, |data, on_event| chunks.data(data, on_event))?;
     // Some servers close the stream after the last chunk without `[DONE]`.
     if done || (chunks.finish.is_some() && !cancel.load(Ordering::Relaxed)) {
         let held = std::mem::take(&mut chunks.held);
@@ -239,7 +239,7 @@ impl Chunks {
             Some("content_filter") => Some("content_filter".to_owned()),
             _ => None,
         };
-        Completion { usage: self.usage, reasoning: String::new(), tool_calls, incomplete }
+        Completion { usage: self.usage, tool_calls, incomplete }
     }
 }
 

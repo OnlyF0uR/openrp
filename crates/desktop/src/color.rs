@@ -16,7 +16,7 @@ use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, edit_key, id};
 
 /// The colours offered at the top of the picker.
-pub const PRESETS: [&str; 12] = [
+const PRESETS: [&str; 12] = [
     "#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#00a2c7", "#0090ff", "#3e63dd", "#8e4ec6", "#d6409f",
     "#a18072", "#8b8d98",
 ];
@@ -91,7 +91,7 @@ impl ColorPicker {
 
     /// The colour picked, as `#rrggbb`.
     #[must_use]
-    pub fn hex(&self) -> String {
+    fn hex(&self) -> String {
         theme::to_hex(hsv_to_rgb(self.hue, self.saturation, self.value))
     }
 
@@ -312,7 +312,7 @@ pub fn color_button(p: &mut Painter, ui: &mut Ui, rect: Rect, shown: Color, chos
 
 /// sRGB (0–1 each) of hue `hue` (degrees), saturation and value (0–1).
 #[must_use]
-pub fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
+fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
     let channel = |n: f32| {
         let k = (n + hue.rem_euclid(360.0) / 60.0).rem_euclid(6.0);
         value - value * saturation * k.min(4.0 - k).clamp(0.0, 1.0)
@@ -322,7 +322,7 @@ pub fn hsv_to_rgb(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
 
 /// Hue (degrees), saturation and value (0–1) of an sRGB colour.
 #[must_use]
-pub fn rgb_to_hsv([red, green, blue]: [f32; 3]) -> (f32, f32, f32) {
+fn rgb_to_hsv([red, green, blue]: [f32; 3]) -> (f32, f32, f32) {
     let max = red.max(green).max(blue);
     let spread = max - red.min(green).min(blue);
     let hue = if spread <= 0.0 {

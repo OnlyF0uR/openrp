@@ -338,7 +338,7 @@ impl TextLayout {
 
     /// Distance from a line's top to its baseline, logical pixels.
     #[must_use]
-    pub fn baseline(&self) -> f32 {
+    fn baseline(&self) -> f32 {
         self.baseline / self.scale
     }
 

@@ -95,8 +95,6 @@ pub enum Deco {
         content_w: f32,
         /// Language label.
         lang: String,
-        /// The code, for the copy button.
-        code: String,
         /// Number of this code block within the document.
         index: usize,
     },
@@ -364,7 +362,7 @@ impl Doc {
             match &piece.deco {
                 Deco::Rule { w } => p.rect(Rect::new(x, y, *w, 1.0), t.border, 0.0),
                 Deco::QuoteBar { h } => p.rect(Rect::new(x, y, 3.0, *h), t.border_strong, 1.5),
-                Deco::Code { w, h, content_w, lang, index, .. } => {
+                Deco::Code { w, h, content_w, lang, index } => {
                     if piece.y > bottom || piece.y + h < top {
                         continue;
                     }
@@ -451,10 +449,7 @@ impl Doc {
     /// Code of the block with this index, for copying.
     #[must_use]
     pub fn code(&self, index: usize) -> Option<&str> {
-        self.decos.iter().find_map(|d| match &d.deco {
-            Deco::Code { code, index: i, .. } if *i == index => Some(code.as_str()),
-            _ => None,
-        })
+        self.texts.iter().find(|t| t.code.is_some_and(|(i, _)| i == index)).map(|t| t.text.as_str())
     }
 }
 
@@ -569,7 +564,7 @@ impl Builder<'_> {
                 self.decos.push(DecoPiece {
                     x,
                     y,
-                    deco: Deco::Code { w: width, h, content_w, lang: lang.clone(), code: code.clone(), index },
+                    deco: Deco::Code { w: width, h, content_w, lang: lang.clone(), index },
                 });
                 self.codes += 1;
                 let piece = TextPiece {

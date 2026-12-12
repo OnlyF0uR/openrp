@@ -278,12 +278,6 @@ impl Library {
         Self { dir }
     }
 
-    /// The directory holding the files.
-    #[must_use]
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     fn path(&self, id: &str) -> Result<PathBuf> {
         if valid_id(id) {
             Ok(self.dir.join(format!("{id}.json")))

@@ -26,9 +26,8 @@ pub struct Fields {
     focus: usize,
     /// The field a mouse drag is selecting in.
     selecting: Option<usize>,
-    /// Each field's layout and text origin from the last frame, for the
-    /// arrow keys.
-    layouts: Vec<Option<(TextLayout, (f32, f32))>>,
+    /// Each field's layout from the last frame, for the arrow keys.
+    layouts: Vec<Option<TextLayout>>,
     /// The focused field's caret, for placing the input method's window.
     caret: Option<Rect>,
     /// Another group of fields has the keys: none of these shows focus
@@ -92,12 +91,11 @@ impl Fields {
         self.selecting = None;
     }
 
-    /// Adds a field holding `editor` at `index` (multi-line when
-    /// `multiline`), focused.
-    pub fn insert_field(&mut self, index: usize, editor: Editor, multiline: bool) {
+    /// Adds a multi-line field holding `editor` at `index`, focused.
+    pub fn insert_field(&mut self, index: usize, editor: Editor) {
         let index = index.min(self.editors.len());
         self.editors.insert(index, editor);
-        self.multiline.insert(index, multiline);
+        self.multiline.insert(index, true);
         self.layouts.insert(index, None);
         self.focus = index;
         self.selecting = None;
@@ -212,7 +210,7 @@ impl Fields {
                 true
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if self.multiline[focus] => {
-                if let Some((layout, _)) = &self.layouts[focus] {
+                if let Some(layout) = &self.layouts[focus] {
                     move_line(&mut self.editors[focus], layout, *key == NamedKey::ArrowUp, mods.shift_key());
                 }
                 true
@@ -296,7 +294,7 @@ impl Fields {
                 p.rect(Rect::new(origin.0 + x - 1.0, origin.1 + y + 3.0, 2.0, line_h - 6.0), t.accent, 0.0);
             }
         }
-        self.layouts[index] = Some((layout, origin));
+        self.layouts[index] = Some(layout);
     }
 }
 
@@ -331,7 +329,7 @@ mod tests {
         assert_eq!(fields.text(0), "x");
 
         let mut fields = Fields::new([Editor::default(), Editor::default()], [false, true]);
-        fields.insert_field(1, Editor::default(), false);
+        fields.insert_field(1, Editor::default());
         fields.insert("keys");
         assert_eq!((fields.count(), fields.text(1), fields.focus), (3, "keys", 1), "inserted in place, focused");
     }

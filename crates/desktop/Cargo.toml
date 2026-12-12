@@ -7,10 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[[bin]]
-name = "openrp"
-path = "src/main.rs"
-
 [dependencies]
 openrp-core.workspace = true
 winit.workspace = true

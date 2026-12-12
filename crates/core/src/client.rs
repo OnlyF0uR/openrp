@@ -71,9 +71,6 @@ pub struct Model {
     /// USD per million prompt tokens written to the cache; the input price when omitted.
     #[serde(default)]
     pub cache_write_cost_per_million: Option<f64>,
-    /// Accepted input kinds, e.g. `text`, `image`, `audio`.
-    #[serde(default)]
-    pub input_types: Vec<String>,
     /// Prompt plus output tokens the model accepts; `0` when the server omits
     /// it. OpenRouter calls it `context_length`.
     #[serde(default, alias = "context_length")]

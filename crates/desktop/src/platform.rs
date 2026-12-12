@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 /// Configures `command` to open no console window (Windows only; a GUI app
 /// spawning console programs would otherwise flash one).
-pub fn no_window(command: &mut Command) -> &mut Command {
+fn no_window(command: &mut Command) -> &mut Command {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

@@ -152,8 +152,6 @@ pub enum StreamEvent {
         /// The next piece of the arguments.
         delta: String,
     },
-    /// What a failed response was billed for; sent just before the error.
-    Charged(Usage),
     /// The response finished, possibly cut short (see [`Completion::incomplete`]).
     Completed(Completion),
 }
@@ -163,9 +161,6 @@ pub enum StreamEvent {
 pub struct Completion {
     /// Token accounting.
     pub usage: Usage,
-    /// The model's full reasoning, for servers that only send it at the end;
-    /// empty for non-thinking models.
-    pub reasoning: String,
     /// Function calls the model wants run before it continues.
     pub tool_calls: Vec<ToolCall>,
     /// Why the response stopped early (`max_output_tokens`,
@@ -240,7 +235,7 @@ pub(crate) fn read_events(
     response: ureq::http::Response<ureq::Body>,
     cancel: &AtomicBool,
     on_event: &mut dyn FnMut(StreamEvent),
-    mut handle: impl FnMut(sse::Event, &mut dyn FnMut(StreamEvent)) -> Result<bool>,
+    mut handle: impl FnMut(&str, &mut dyn FnMut(StreamEvent)) -> Result<bool>,
 ) -> Result<bool> {
     let mut reader = std::io::BufReader::new(response.into_body().into_reader());
     let mut decoder = sse::Decoder::default();
@@ -259,13 +254,13 @@ pub(crate) fn read_events(
             on_event(StreamEvent::Ping);
             continue;
         }
-        let Some(event) = decoder.line(&line) else {
+        let Some(data) = decoder.line(&line) else {
             if decoder.pending() > MAX_EVENT {
                 return Err(too_large("event"));
             }
             continue;
         };
-        if handle(event, on_event)? {
+        if handle(&data, on_event)? {
             return Ok(true);
         }
     }

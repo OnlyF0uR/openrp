@@ -110,7 +110,7 @@ impl ProviderForm {
     pub fn height(&self, p: &Painter, width: f32) -> f32 {
         let fields: f32 = self.layouts(p, width).iter().map(|(_, h)| LABEL_H + h + GAP).sum();
         let error = self.error.as_deref().map_or(0.0, |e| p.layout(e, theme::SMALL, Some(width)).height() + GAP);
-        self.list_height() + chips(p, width, PRESETS.map(|(name, _)| name)).1 + GAP + fields + error - GAP
+        self.list_height() + chips(p, width).1 + GAP + fields + error - GAP
     }
 
     /// Rows of the providers saved.
@@ -181,7 +181,7 @@ impl ProviderForm {
             p.label("Add a provider", theme::LABEL, x, y, t.text);
             y += LABEL_H;
         }
-        let (buttons, presets_h) = chips(p, width, PRESETS.map(|(name, _)| name));
+        let (buttons, presets_h) = chips(p, width);
         for ((name, url), button_at) in PRESETS.into_iter().zip(buttons) {
             let at = Rect::new(x + button_at.x, y + button_at.y, button_at.w, button_at.h);
             if button(p, ui, at, name, ButtonStyle::Secondary, true) {
@@ -223,11 +223,11 @@ impl ProviderForm {
     }
 }
 
-/// Where a button for each of `names` sits from the form's corner, its rows
-/// wrapped to `width`, and their height.
-fn chips<'a>(p: &Painter, width: f32, names: impl IntoIterator<Item = &'a str>) -> (Vec<Rect>, f32) {
+/// Where a button for each of the [`PRESETS`] sits from the form's corner,
+/// its rows wrapped to `width`, and their height.
+fn chips(p: &Painter, width: f32) -> (Vec<Rect>, f32) {
     let (mut x, mut y) = (0.0, 0.0);
-    let buttons = names.into_iter().map(|name| {
+    let buttons = PRESETS.iter().map(|(name, _)| {
         let w = (p.layout(name, theme::LABEL, None).width() + 20.0).round();
         if x > 0.0 && x + w > width {
             (x, y) = (0.0, y + PRESET_H + 6.0);

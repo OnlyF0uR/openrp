@@ -545,8 +545,6 @@ pub(super) struct ActiveStream {
     pub last_event: Instant,
     /// Why the response stopped early, once it has.
     pub incomplete: Option<String>,
-    /// What the server billed for it if it failed.
-    pub charged: Usage,
     /// A story reply wrote text outside its calls (dropped: no narration).
     pub wrote_text: bool,
     /// For more of a reply: how long it was, which a failure goes back to.
@@ -1012,7 +1010,6 @@ impl Chat {
             attempt,
             last_event: now,
             incomplete: None,
-            charged: Usage::default(),
             wrote_text: false,
             extends,
         });
@@ -1086,7 +1083,6 @@ impl Chat {
                     call.arguments.push_str(&delta);
                 }
             }
-            StreamEvent::Charged(usage) => stream.charged = usage,
             // A story has no narrator: what its replies write outside their
             // calls is dropped. A summary is text, though.
             StreamEvent::Text(delta) if story && !message.compaction => stream.wrote_text |= !delta.trim().is_empty(),
@@ -1112,10 +1108,7 @@ impl Chat {
                 message.content.push_str(delta);
             }
             StreamEvent::Reasoning(delta) => message.reasoning.push_str(&delta),
-            StreamEvent::Completed(Completion { usage, reasoning, tool_calls, incomplete }) => {
-                if message.reasoning.is_empty() {
-                    message.reasoning = reasoning;
-                }
+            StreamEvent::Completed(Completion { usage, tool_calls, incomplete }) => {
                 // A reply of only tool calls thought until its first one;
                 // one that never answered, until it completed.
                 message.reasoning_ms =
@@ -1294,12 +1287,9 @@ impl Chat {
         actions: &mut Vec<Action>,
     ) {
         let note_id = self.next_id();
-        let billed = self.models.iter().find(|m| m.id == active.model).map_or(0.0, |m| m.cost(active.charged));
         let Some(conversation) = self.find(id) else {
             return;
         };
-        // Billed with the next reply, or with the error if none follows.
-        conversation.carried_cost += billed;
         let compaction = conversation.entries[index].message.compaction;
         let ask = match (compaction, active.extends) {
             (true, _) => Ask::Summary,

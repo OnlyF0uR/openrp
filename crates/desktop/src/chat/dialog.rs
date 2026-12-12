@@ -682,18 +682,17 @@ impl Chat {
         }
     }
 
-    /// Keyboard input for the character form. Returns `false` when it is
-    /// not open, so the composer gets the key.
+    /// Keyboard input for the character form, while it is open.
     pub(super) fn dialog_key(
         &mut self,
         event: &KeyEvent,
         mods: ModifiersState,
         cb: &mut Option<Clipboard>,
         actions: &mut Vec<Action>,
-    ) -> bool {
+    ) {
         let primary = if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() };
         let Some(form) = self.character_form() else {
-            return false;
+            return;
         };
         let submits = primary
             && match &event.logical_key {
@@ -705,7 +704,7 @@ impl Chat {
         if let Some(picker) = form.picker.as_mut().filter(|_| !submits) {
             let pick = picker.key(event, mods, cb);
             form.picked(pick);
-            return true;
+            return;
         }
         let single = form.subject.single();
         if form.subject == Subject::Memory && !submits {
@@ -715,12 +714,12 @@ impl Chat {
                 // Cmd/Ctrl+F searches, Esc clears the search before it closes.
                 _ if find => {
                     form.searching(true);
-                    return true;
+                    return;
                 }
                 Key::Named(NamedKey::Escape) if query => {
                     form.search.replace(0, "");
                     form.searching(true);
-                    return true;
+                    return;
                 }
                 // Enter or Down goes to the first memory found.
                 Key::Named(NamedKey::Enter | NamedKey::ArrowDown) if !form.search.idle() => {
@@ -728,13 +727,13 @@ impl Chat {
                         form.searching(false);
                         form.fields.focus(first);
                     }
-                    return true;
+                    return;
                 }
                 Key::Named(NamedKey::Escape) => {}
                 _ if !form.search.idle() => {
                     form.search.key(event, mods, cb);
                     form.scroll = 0.0;
-                    return true;
+                    return;
                 }
                 // A memory added while searching would hide: the search goes.
                 Key::Named(NamedKey::Enter) if query => form.search.replace(0, ""),
@@ -756,7 +755,6 @@ impl Chat {
                 form.fields.key(event, mods, cb);
             }
         }
-        true
     }
 
     /// Draws the character form: in `area` for a new story, or as a dialog

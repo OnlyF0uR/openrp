@@ -803,7 +803,6 @@ pub fn run(
                             arrived.push(member.name.clone());
                         }
                     }
-                    _ if missing.iter().any(|m: &String| names::same(m, speaker)) => {}
                     _ => missing.push(speaker.to_owned()),
                 }
             }

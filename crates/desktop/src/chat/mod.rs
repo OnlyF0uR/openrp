@@ -629,8 +629,6 @@ struct MenuItem {
     detail: String,
     /// Ticked.
     selected: bool,
-    /// Shows a portrait (or the label's initial): a person or a world.
-    face: bool,
     /// Its portrait's file name; empty for none.
     image: String,
     /// More text a search finds it by (tags, an id).
@@ -657,7 +655,6 @@ impl MenuItem {
         let detail = if record.comment.is_empty() { tags.as_str() } else { record.comment.as_str() };
         let summary = record.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
         Self {
-            face: true,
             image: record.portrait.clone(),
             search: format!("{} {tags} {summary}", record.comment),
             summary: summary.to_owned(),
@@ -1873,8 +1870,7 @@ impl Chat {
         // The world's colours (or a chat partner's) wash the top of the
         // canvas and fade into it; on a light page a tint only muddies it.
         let picture = match &partner {
-            Some(partner) if !partner.portrait.is_empty() => self.library.portrait_path(&partner.portrait),
-            Some(_) => None,
+            Some(partner) => self.library.portrait_path(&partner.portrait),
             None => world.flatten().and_then(|w| self.library.portrait_path(&w.portrait)),
         };
         if let Some(path) = picture.filter(|_| !t.is_light()) {
@@ -1884,7 +1880,7 @@ impl Chat {
             let shown = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, (main.h * 0.4).min(260.0));
             let wash = Rect::new(shown.x, shown.y, shown.w, shown.h + radius);
             let saved = p.push_clip(shown);
-            p.backdrop(&path, wash, radius, if t.is_light() { 0.45 } else { 0.6 });
+            p.backdrop(&path, wash, radius, 0.6);
             p.gradient(wash, fade(t.bg, 0.4), t.bg, radius);
             p.set_clip(saved);
         }
@@ -2176,7 +2172,6 @@ mod tests {
             output_cost_per_million: 0.0,
             cache_read_cost_per_million: None,
             cache_write_cost_per_million: None,
-            input_types: Vec::new(),
             context_window: 0,
             reasoning_levels: levels.iter().map(|l| (*l).to_owned()).collect(),
             supported_parameters: Vec::new(),
@@ -2228,17 +2223,13 @@ mod tests {
             if let Some(stream) = &mut chat.current().stream {
                 stream.started -= std::time::Duration::from_secs(3);
             }
+            chat.stream_event(job.conversation, job.stream, StreamEvent::Reasoning(reasoning.into()));
             chat.stream_event(
                 job.conversation,
                 job.stream,
                 StreamEvent::ToolCallStarted { index: 0, name: tools::SPEAK.into() },
             );
-            finish_saying(
-                &mut chat,
-                &job,
-                "answer",
-                Completion { reasoning: reasoning.into(), ..Completion::default() },
-            );
+            finish_saying(&mut chat, &job, "answer", Completion::default());
             let ms = chat.current().entries.last().map(|e| e.message.reasoning_ms);
             assert_eq!(ms.is_some_and(|ms| ms >= 3000), !reasoning.is_empty(), "reasoning {reasoning:?}");
         }
