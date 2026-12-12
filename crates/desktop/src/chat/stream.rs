@@ -311,9 +311,15 @@ pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>
 /// Example dialogue as the model reads it: card separators (`<START>`) and
 /// blank runs dropped.
 fn examples(text: &str) -> String {
-    let lines: Vec<&str> =
-        text.lines().map(str::trim_end).filter(|l| !l.trim().eq_ignore_ascii_case("<start>")).collect();
-    lines.join("\n").replace("\n\n\n", "\n\n").trim().to_owned()
+    let mut out = String::new();
+    for line in text.lines().map(str::trim_end).filter(|l| !l.trim().eq_ignore_ascii_case("<start>")) {
+        // One blank line between two blocks, however many the card left.
+        if !(line.is_empty() && out.ends_with("\n\n")) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// Every lore entry of a story, the world's (`lore`) and then each cast
@@ -1509,6 +1515,7 @@ mod tests {
             prompt.ends_with(&format!("# Lore\n\n{LORE_ALWAYS}\n\nMagic is rare.")),
             "only constant lore in the prompt"
         );
+        assert_eq!(examples("a\n\n<START>\n\n\n\nb\n<start>\n"), "a\n\nb", "one blank line between blocks");
 
         let found =
             lore_in_play(&world_lore, std::slice::from_ref(&mira), "Gale: Two ALES at the lantern, please.", "Gale");
