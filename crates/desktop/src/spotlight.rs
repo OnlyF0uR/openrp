@@ -121,6 +121,8 @@ pub struct Spotlight {
     generation: u64,
     /// Query that generation searched for.
     searched: String,
+    /// Generation of the latest content search that came back.
+    answered: u64,
     /// Content hits for `searched`.
     hits: Vec<SearchHit>,
     /// Rows from the last frame, for keyboard picks.
@@ -165,7 +167,14 @@ impl Spotlight {
     pub fn set_hits(&mut self, generation: u64, hits: Vec<SearchHit>) {
         if generation == self.generation {
             self.hits = hits;
+            self.answered = generation;
         }
+    }
+
+    /// Whether the stories are still to be searched for `query`: the search
+    /// waits for typing to pause, or is on its way.
+    fn searching(&self, query: &str) -> bool {
+        query.chars().count() >= 2 && (query != self.searched || self.answered != self.generation)
     }
 
     fn rows(&self, cx: &Context<'_>) -> Vec<Row> {
@@ -401,16 +410,11 @@ impl Spotlight {
             self.scroll = (self.scroll + ui.scroll).clamp(0.0, (content_h - list.h).max(0.0));
         }
         // Keep the keyboard selection in view.
-        let selected_y = row_y(&rows, self.selected);
-        self.scroll = self
-            .scroll
-            .clamp((selected_y + ROW_H - list.h).max(0.0), selected_y.max(0.0))
-            .clamp(0.0, (content_h - list.h).max(0.0));
+        self.scroll = follow(self.scroll, row_y(&rows, self.selected), list.h, content_h);
         let clip = p.push_clip(list);
         let mut picked = None;
         if rows.is_empty() {
-            let searching = query.chars().count() >= 2 && query != self.searched;
-            let empty = if searching { "Searching…" } else { "No results" };
+            let empty = if self.searching(&query) { "Searching…" } else { "No results" };
             p.label(empty, theme::SMALL, list.x + 20.0, list.y + 12.0, t.text_faint);
         }
         let mut y = list.y - self.scroll;
@@ -486,6 +490,14 @@ fn group_count(rows: &[Row]) -> usize {
     count
 }
 
+/// `scroll` moved as little as shows the whole row at `selected_y`, in a
+/// list `list_h` high holding `content_h` of rows.
+fn follow(scroll: f32, selected_y: f32, list_h: f32, content_h: f32) -> f32 {
+    // Not `clamp`, which panics when the list is lower than a row (a window
+    // a tiling window manager squeezed): the row's top wins then.
+    scroll.max(selected_y + ROW_H - list_h).min(selected_y).clamp(0.0, (content_h - list_h).max(0.0))
+}
+
 /// Top of row `index` within the results list.
 fn row_y(rows: &[Row], index: usize) -> f32 {
     let mut y = 0.0;
@@ -551,6 +563,21 @@ mod tests {
         // Word-start runs beat scattered letters.
         assert!(fuzzy("nc", "New chat").unwrap() > fuzzy("nc", "banana cake").unwrap());
         assert_eq!(fuzzy("", "anything"), Some(0));
+    }
+
+    #[test]
+    fn the_selection_stays_in_view_and_a_search_says_it_runs() {
+        assert!((follow(0.0, 400.0, 100.0, 1000.0) - 340.0).abs() < f32::EPSILON, "scrolled down to it");
+        assert!((follow(500.0, 400.0, 100.0, 1000.0) - 400.0).abs() < f32::EPSILON, "and up to it");
+        assert!(follow(0.0, 80.0, 10.0, 200.0) > 0.0, "a list lower than a row does not panic");
+
+        let mut spotlight = Spotlight::default();
+        assert!(spotlight.searching("pa") && !spotlight.searching("p"), "waiting for typing to pause");
+        spotlight.searched = "pa".into();
+        spotlight.generation = 1;
+        assert!(spotlight.searching("pa"), "sent, not back yet");
+        spotlight.set_hits(1, Vec::new());
+        assert!(!spotlight.searching("pa"), "back with nothing: no results");
     }
 
     #[test]
