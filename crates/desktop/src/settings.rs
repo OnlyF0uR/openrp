@@ -51,7 +51,7 @@ impl Tab {
     fn label(self) -> (&'static str, char, &'static str) {
         match self {
             Self::Appearance => ("Appearance", icon::PALETTE, "How OpenRP looks, and how replies are shown."),
-            Self::Models => ("Models", icon::SPARKLES, "The story's model is picked under the message box."),
+            Self::Models => ("Models", icon::SPARKLES, "Each story's model is picked in its Direction."),
             Self::Usage => ("Usage", icon::CHART, "Totals across every story saved on this device."),
             Self::Provider => ("Provider", icon::PLUG, "Where replies come from. Your stories stay on this device."),
             Self::About => ("About", icon::INFO, "The version you run, and a newer one when you ask for it."),
