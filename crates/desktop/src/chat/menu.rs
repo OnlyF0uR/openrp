@@ -160,7 +160,7 @@ impl Chat {
                 content(anchors[0], 320.0, false, ("Commands", "Tab to complete"), items)
             }
             Menu::CastLibrary => {
-                let items = self.library_menu();
+                let items: Vec<MenuItem> = self.cast_choices().into_iter().map(MenuItem::record).collect();
                 let placeholder = format!("Search {} characters", group_digits(items.len() as u64));
                 let mut content = content(anchors[1], PICKER_W, true, (&placeholder, ""), items);
                 "Add to the cast".clone_into(&mut content.title);
@@ -195,7 +195,7 @@ impl Chat {
                     MenuItem::new("Export as text", "Readable transcript"),
                     MenuItem::new("Delete", ""),
                 ];
-                content(self.session_menu, 280.0, true, ("Session", ""), items)
+                content(self.menu_anchor, 280.0, true, ("Session", ""), items)
             }
             Menu::Record => {
                 let stories = self.world_stories().len();
@@ -254,7 +254,7 @@ impl Chat {
                     }))
                     .chain(typed)
                     .collect();
-                content(self.utility_anchor, 360.0, true, (&models(self.models.len()), "Background model"), items)
+                content(self.menu_anchor, 360.0, true, (&models(self.models.len()), "Background model"), items)
             }
         }
     }

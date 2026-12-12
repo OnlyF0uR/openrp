@@ -15,7 +15,7 @@ use crate::doc::{Doc, INK_MUTED, INK_TEXT};
 use crate::form::FIELD_PAD;
 use crate::library::{Kind, LibraryView, portrait};
 use crate::paint::{Color, Painter, Rect, fade, mix};
-use crate::text::{Align, TextLayout};
+use crate::text::TextLayout;
 use crate::theme::{self, Palette};
 use crate::ui::{ButtonStyle, Ui, button, icon, icon_button, id};
 
@@ -254,7 +254,7 @@ impl Chat {
             Load::Summary | Load::Loading => return,
             Load::Failed(message) => {
                 let layout = p.layout(message, theme::SMALL, Some(width));
-                p.text_aligned(&layout, x, view.y + view.h * 0.4, Align::Center, width, t.danger);
+                p.text_centered(&layout, x, view.y + view.h * 0.4, width, t.danger);
                 return;
             }
             Load::Loaded if conversation.entries.is_empty() => {
@@ -1132,11 +1132,11 @@ fn draw_empty(p: &mut Painter, view: Rect, (name, path): (&str, Option<&str>)) {
     p.bordered(picture, [0.0; 4], theme::RADIUS + 4.0, 1.0, fade(t.border_strong, 0.7));
     let mut y = picture.bottom() + 22.0;
     let title = p.layout(name, theme::DISPLAY, wrap);
-    p.text_aligned(&title, cx - title.width() * 0.5, y, Align::Center, title.width(), t.text);
+    p.text_centered(&title, cx - title.width() * 0.5, y, title.width(), t.text);
     y += title.height() + 8.0;
     let subtitle = "Your story begins here. Say where you are and who you meet: the characters answer, and anyone not cast yet is created.";
     let subtitle = p.layout(subtitle, theme::SMALL, wrap);
-    p.text_aligned(&subtitle, cx - subtitle.width() * 0.5, y, Align::Center, subtitle.width(), t.text_muted);
+    p.text_centered(&subtitle, cx - subtitle.width() * 0.5, y, subtitle.width(), t.text_muted);
 }
 
 #[cfg(test)]

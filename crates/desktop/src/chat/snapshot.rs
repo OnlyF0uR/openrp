@@ -56,7 +56,7 @@ fn snapshots() {
         // A story's menu, open under its row in the sidebar.
         let mut session = story(&dir);
         session.menu = Some(Menu::Session(session.current));
-        session.session_menu = Rect::new(8.0, 216.0, 244.0, 46.0);
+        session.menu_anchor = Rect::new(8.0, 216.0, 244.0, 46.0);
         let mut picker = story(&dir);
         picker.menu = Some(Menu::CastLibrary);
         let mut spotlight = story(&dir);

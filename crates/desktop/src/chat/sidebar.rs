@@ -195,9 +195,7 @@ impl Chat {
             self.open(id, actions);
         }
         if let Some((id, anchor)) = toggle_menu {
-            self.menu = if menu_open == Some(id) { None } else { Some(Menu::Session(id)) };
-            self.menu_scroll = 0.0;
-            self.session_menu = anchor;
+            self.toggle_menu_at(Menu::Session(id), anchor);
         }
     }
 }

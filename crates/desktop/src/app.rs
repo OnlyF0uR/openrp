@@ -1599,7 +1599,7 @@ fn export(
 
 /// The OS window decoration style matching `scheme`.
 fn window_theme(scheme: Scheme) -> Theme {
-    if scheme.is_light() { Theme::Light } else { Theme::Dark }
+    if scheme.palette().is_light() { Theme::Light } else { Theme::Dark }
 }
 
 /// Gives the window the app icon for its title bar and taskbar entry.

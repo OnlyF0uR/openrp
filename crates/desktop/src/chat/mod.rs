@@ -707,8 +707,6 @@ pub struct Chat {
     /// Where the open menu was drawn last frame; blocks hover beneath it.
     menu_rect: Option<Rect>,
     menu_scroll: f32,
-    /// Where the settings page's background model button was drawn.
-    utility_anchor: Rect,
     /// Problems to tell the user about, newest last.
     notices: Vec<Notice>,
     /// Where the notices were drawn last frame; they block what is beneath.
@@ -738,10 +736,8 @@ pub struct Chat {
     turn_edit: Option<turns::TurnEdit>,
     /// A session to copy or export once it is read.
     pending: Option<(u64, Pending)>,
-    /// Where the sidebar row whose session menu is open was drawn.
-    session_menu: Rect,
-    /// Where the button whose menu is open was drawn, for menus opened
-    /// from a library page or the player form.
+    /// Where the button or sidebar row whose menu is open was drawn: the
+    /// menu hangs from it.
     menu_anchor: Rect,
     /// What is typed to search the open menu, when it is searched.
     menu_query: Editor,
@@ -796,7 +792,6 @@ impl Chat {
             menu: None,
             menu_rect: None,
             menu_scroll: 0.0,
-            utility_anchor: Rect::default(),
             notices: Vec::new(),
             notices_rect: None,
             command_pick: 0,
@@ -813,7 +808,6 @@ impl Chat {
             character_form: None,
             turn_edit: None,
             pending: None,
-            session_menu: Rect::default(),
             menu_anchor: Rect::default(),
             menu_query: Editor::restricted(120, |c| !c.is_control()),
             menu_pick: 0,
@@ -1755,18 +1749,17 @@ impl Chat {
                 if self.draw_header(p, ui, main, panel.is_some(), actions) {
                     self.toggle_cast(area);
                 }
-                let stage = main;
                 let top = main.y + theme::HEADER_HEIGHT;
                 let card = if self.current().needs_player() {
-                    self.draw_character_form(p, ui, Rect::new(stage.x, top, stage.w, stage.h - top), actions);
+                    self.draw_character_form(p, ui, Rect::new(main.x, top, main.w, main.h - top), actions);
                     Rect::default()
                 } else {
                     let (composer_top, card) = if self.current().playable() {
-                        self.draw_composer(p, ui, stage, actions)
+                        self.draw_composer(p, ui, main, actions)
                     } else {
-                        (stage.bottom(), Rect::default())
+                        (main.bottom(), Rect::default())
                     };
-                    let messages = Rect::new(stage.x, top, stage.w, composer_top - top - 12.0);
+                    let messages = Rect::new(main.x, top, main.w, composer_top - top - 12.0);
                     self.draw_messages(p, ui, messages, actions);
                     card
                 };
@@ -1789,8 +1782,7 @@ impl Chat {
             let (anchor, left) =
                 self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, busy, actions);
             if let Some(anchor) = anchor {
-                self.toggle_menu(Menu::UtilityModel);
-                self.utility_anchor = anchor;
+                self.toggle_menu_at(Menu::UtilityModel, anchor);
             } else if left && settings_were_open && self.menu.is_none() {
                 self.settings_open = false;
             }
@@ -1853,8 +1845,7 @@ impl Chat {
         self.menu_scroll = 0.0;
     }
 
-    /// Toggles `menu`, which opens below `anchor` (a button of a library
-    /// page or of a dialog).
+    /// Toggles `menu`, which hangs from `anchor`: the button or row clicked.
     fn toggle_menu_at(&mut self, menu: Menu, anchor: Rect) {
         self.toggle_menu(menu);
         self.menu_anchor = anchor;

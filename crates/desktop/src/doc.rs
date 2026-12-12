@@ -580,7 +580,9 @@ impl Builder<'_> {
                 h
             }
             Block::Quote(blocks) => {
-                let h = self.blocks(blocks, x + 16.0, y, width - 16.0, markdown_quote_ink(ink), sep, BLOCK_GAP);
+                // Quotes render their text muted unless already coloured.
+                let ink = if ink == INK_TEXT { INK_MUTED } else { ink };
+                let h = self.blocks(blocks, x + 16.0, y, width - 16.0, ink, sep, BLOCK_GAP);
                 self.decos.push(DecoPiece { x, y, deco: Deco::QuoteBar { h } });
                 h
             }
@@ -755,11 +757,6 @@ fn scroll_code(
     };
     let thumb = Rect::new(track.x + (track.w - thumb_w) * (*scroll / max), track.y + 1.0, thumb_w, 4.0);
     p.rect(thumb, fade(t.text, alpha), 2.0);
-}
-
-/// Quotes render their text muted unless already coloured.
-fn markdown_quote_ink(ink: u8) -> u8 {
-    if ink == INK_TEXT { INK_MUTED } else { ink }
 }
 
 /// Column widths: natural where everything fits, otherwise narrow columns

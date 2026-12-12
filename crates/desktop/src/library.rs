@@ -45,7 +45,7 @@ use crate::editor::Editor;
 use crate::form::{FIELD_PAD, Fields};
 use crate::image::Lookup;
 use crate::paint::{Painter, Rect, fade, mix};
-use crate::text::{Align, FontId, Style};
+use crate::text::{FontId, Style};
 use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, chevron, id, primary};
 
@@ -1251,9 +1251,9 @@ impl LibraryView {
         if self.list(kind).is_empty() {
             let top = body.y + (body.h * 0.5 - 90.0).max(32.0);
             let title = p.layout(&format!("No {} yet", kind.plural().to_lowercase()), theme::TITLE, None);
-            p.text_aligned(&title, x, top, Align::Center, width, t.text);
+            p.text_centered(&title, x, top, width, t.text);
             let blurb = p.layout(kind.blurb(), theme::SMALL, Some(width));
-            p.text_aligned(&blurb, x, top + 40.0, Align::Center, width, t.text_muted);
+            p.text_centered(&blurb, x, top + 40.0, width, t.text_muted);
             let y = top + 64.0 + blurb.height();
             let label = format!("Create a {}", kind.noun());
             if kind == Kind::Character {

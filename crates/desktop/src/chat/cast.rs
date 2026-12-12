@@ -212,11 +212,6 @@ impl Chat {
         choices
     }
 
-    /// Rows of the cast picker: the library characters that can join.
-    pub(super) fn library_menu(&self) -> Vec<MenuItem> {
-        self.cast_choices().into_iter().map(MenuItem::record).collect()
-    }
-
     /// The cast picker's footer buttons; the last closes it.
     pub(super) fn library_menu_footer() -> Vec<&'static str> {
         vec!["Create…", "Generate…", "Library", "Done"]

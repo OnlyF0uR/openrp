@@ -13,7 +13,7 @@ use super::{Chat, PRIMARY_KEY, Page};
 use crate::app::Action;
 use crate::library::{Kind, Record, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
-use crate::text::{Align, Style};
+use crate::text::Style;
 use crate::theme;
 use crate::ui::{Ui, icon, id, keycap, logo};
 
@@ -91,11 +91,11 @@ impl Chat {
         logo(p, Rect::new(cx - 18.0, y, 36.0, 36.0));
         y += 36.0 + 20.0;
         let title = p.layout("Who's it going to be?", theme::DISPLAY, None);
-        p.text_aligned(&title, cx - title.width() * 0.5, y, Align::Center, title.width(), t.text);
+        p.text_centered(&title, cx - title.width() * 0.5, y, title.width(), t.text);
         y += title.height() + 6.0;
         let blurb = "Chat one-on-one with a character, or play a story in a world with a whole cast.";
         let blurb = p.layout(blurb, theme::SMALL, Some(width));
-        p.text_aligned(&blurb, cx - blurb.width() * 0.5, y, Align::Center, blurb.width(), t.text_muted);
+        p.text_centered(&blurb, cx - blurb.width() * 0.5, y, blurb.width(), t.text_muted);
         y += blurb.height() + 34.0;
 
         let mut click = None;

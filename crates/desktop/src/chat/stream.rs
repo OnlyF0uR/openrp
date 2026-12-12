@@ -1264,7 +1264,10 @@ impl Chat {
                 }
             }
         }
-        self.attention_if_waiting(id, actions);
+        // It finished or failed, and waits for the user.
+        if self.find(id).is_some_and(|c| !c.busy()) {
+            actions.push(Action::Attention);
+        }
         unauthorized
     }
 
@@ -1435,13 +1438,6 @@ impl Chat {
         let reviews = self.conversations.iter().filter_map(|c| c.reviewing.as_ref().map(|r| r.deadline));
         let notices = self.notices.iter().map(|n| n.until);
         self.conversations.iter().filter_map(deadline).chain(reviews).chain(notices).min()
-    }
-
-    /// Asks for the user's attention when conversation `id` finished or failed.
-    fn attention_if_waiting(&mut self, id: u64, actions: &mut Vec<Action>) {
-        if self.find(id).is_some_and(|c| !c.busy()) {
-            actions.push(Action::Attention);
-        }
     }
 
     /// Whether anything streams, which animates the screen.

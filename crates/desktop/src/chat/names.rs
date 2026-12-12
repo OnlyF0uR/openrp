@@ -352,15 +352,6 @@ pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<
     found
 }
 
-/// The cast member `name` means, if it means one.
-#[must_use]
-pub fn member(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<usize> {
-    match resolve(cast, player, name)? {
-        Who::Member(index) => Some(index),
-        Who::Player => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,7 +385,6 @@ mod tests {
         assert_eq!(who("Cato"), None);
         assert_eq!(who("the"), None, "filler alone means no one");
         assert_eq!(who(" *** "), None);
-        assert_eq!(member(&cast, Some(&player), "Gale"), None);
         for stand_in in ["You", "user", "{{user}}", "The User", "PLAYER"] {
             assert_eq!(who(stand_in), Some(Who::Player), "{stand_in}");
             assert_eq!(resolve(&cast, None, stand_in), Some(Who::Player), "{stand_in}, with no player");

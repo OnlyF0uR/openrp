@@ -140,28 +140,23 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                 "required": ["character"]
             }),
         ),
-        remember_tool(),
+        (
+            REMEMBER,
+            "Add facts the story must not forget to its memories: promises, secrets revealed, decisions, injuries, changed \
+             relationships, what someone now owns or knows. Only what matters later and is not in the memories yet.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "memories": {
+                        "type": "array",
+                        "description": "Each a short, self-contained fact naming who it is about, e.g. \"Katniss promised Prim she would come home.\"",
+                        "items": { "type": "string" }
+                    }
+                },
+                "required": ["memories"]
+            }),
+        ),
     ]
-}
-
-/// The memory tool as (name, description, JSON Schema of its arguments).
-fn remember_tool() -> (&'static str, &'static str, Value) {
-    (
-        REMEMBER,
-        "Add facts the story must not forget to its memories: promises, secrets revealed, decisions, injuries, changed \
-         relationships, what someone now owns or knows. Only what matters later and is not in the memories yet.",
-        json!({
-            "type": "object",
-            "properties": {
-                "memories": {
-                    "type": "array",
-                    "description": "Each a short, self-contained fact naming who it is about, e.g. \"Katniss promised Prim she would come home.\"",
-                    "items": { "type": "string" }
-                }
-            },
-            "required": ["memories"]
-        }),
-    )
 }
 
 /// The memory review's only tool, as (name, description, JSON Schema): it
@@ -816,7 +811,9 @@ pub fn run(
             // Leaving comes last: someone may speak, then walk off.
             let mut left = Vec::new();
             for name in args.get("leave").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-                if let Some(index) = names::member(cast, player, name).filter(|&i| cast[i].present) {
+                if let Some(Who::Member(index)) = names::resolve(cast, player, name)
+                    && cast[index].present
+                {
                     cast[index].present = false;
                     left.push(cast[index].name.clone());
                 }

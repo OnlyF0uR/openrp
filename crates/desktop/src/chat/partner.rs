@@ -10,7 +10,7 @@ use super::{Chat, Load, memories_label};
 use crate::app::Action;
 use crate::library::{Kind, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
-use crate::text::{Align, FontId, Style};
+use crate::text::{FontId, Style};
 use crate::theme;
 use crate::ui::{Ui, icon, id};
 
@@ -144,14 +144,14 @@ pub(super) fn draw_intro(
     p.bordered(ring, [0.0; 4], ring.w * 0.5, 1.5, fade(ink, 0.8));
     let mut y = face.bottom() + 16.0;
     let name = p.layout(&intro.name, NAME, Some(wrap));
-    p.text_aligned(&name, cx - name.width() * 0.5, y, Align::Center, name.width(), t.text);
+    p.text_centered(&name, cx - name.width() * 0.5, y, name.width(), t.text);
     y += name.height();
     if !intro.about.is_empty() {
         y += 8.0;
         let about = p.layout(&intro.about, theme::SMALL, Some(wrap));
         let shown = about_height(p, &intro.about, wrap);
         let saved = p.push_clip(Rect::new(cx - wrap * 0.5, y, wrap, shown));
-        p.text_aligned(&about, cx - about.width() * 0.5, y, Align::Center, about.width(), t.text_muted);
+        p.text_centered(&about, cx - about.width() * 0.5, y, about.width(), t.text_muted);
         p.set_clip(saved);
         y += shown;
     }

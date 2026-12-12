@@ -8,7 +8,7 @@ use winit::keyboard::ModifiersState;
 use crate::app::Action;
 use crate::paint::{Painter, Rect};
 use crate::provider::ProviderForm;
-use crate::text::{Align, Style};
+use crate::text::Style;
 use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, logo};
 
@@ -79,9 +79,9 @@ impl Login {
         logo(p, Rect::new(card.x + (card.w - 40.0) * 0.5, y, 40.0, 40.0));
         y += 40.0 + 20.0;
         let title = p.layout("Connect a provider", theme::TITLE, None);
-        p.text_aligned(&title, x, y, Align::Center, inner, t.text);
+        p.text_centered(&title, x, y, inner, t.text);
         y += 30.0 + 6.0;
-        p.text_aligned(&subtitle, x, y, Align::Center, inner, t.text_muted);
+        p.text_centered(&subtitle, x, y, inner, t.text_muted);
         y += subtitle.height() + 24.0;
 
         self.form.draw(p, ui, x, y, inner, actions);

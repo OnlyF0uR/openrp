@@ -227,12 +227,6 @@ impl Scheme {
             _ => Self::ALL.into_iter().find(|s| Some(s.key()) == key).unwrap_or_default(),
         }
     }
-
-    /// Whether the OS chrome (title bar) should be light.
-    #[must_use]
-    pub fn is_light(self) -> bool {
-        self.palette().is_light()
-    }
 }
 
 /// The colour of the character called `name` in `palette`, the same

@@ -18,7 +18,7 @@ use winit::window::CursorIcon;
 use super::{Chat, tools};
 use crate::app::Action;
 use crate::paint::{Painter, Rect, fade, mix};
-use crate::text::Run;
+use crate::text::{Run, TextLayout};
 use crate::theme;
 use crate::ui::{Ui, icon, id};
 
@@ -163,7 +163,7 @@ impl Chat {
             .chain(ooc.clone().filter(|rest| !rest.is_empty()))
             .map(|range| (range, Run { ink: 1, ..Run::plain(theme::BODY.font) }))
             .collect();
-        let layout = p.layout_rich(&shown, &spans, theme::BODY, Some(text_w));
+        let layout = TextLayout::rich(p.fonts, &shown, &spans, theme::BODY, Some(text_w), p.scale);
         let line_h = layout.line_height();
         let visible_h = layout.line_count().min(MAX_LINES) as f32 * line_h;
 
