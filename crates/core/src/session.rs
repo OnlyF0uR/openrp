@@ -795,6 +795,11 @@ impl SessionStore {
         }
         for entry in entries.flatten() {
             let path = entry.path();
+            // Only the stories: another file named like one (a note beside
+            // it, a half-written copy) would find its story a second time.
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
             let Some(id) = path.file_stem().and_then(|s| s.to_str()).filter(|id| valid_id(id)) else {
                 continue;
             };
@@ -1030,6 +1035,8 @@ mod tests {
         s.messages.insert(0, StoredMessage::new(Role::User, "first line\nThe Quick brown fox jumps".into()));
         store.save(&s).unwrap();
         store.save(&session("s2", 6, 0.0)).unwrap();
+        // A file beside a story, named like it, is not the story again.
+        fs::write(dir.join("s1.bak"), "x").unwrap();
 
         let hits = store.search("quick BROWN", 10).unwrap();
         assert_eq!(hits.len(), 1);
