@@ -372,6 +372,7 @@ fn parse_list(lines: &[&str], mut i: usize, ordered: bool, depth: usize) -> (Vec
                 if let Some(rest) = first.strip_prefix(prefix) {
                     task = Some(done);
                     *first = rest;
+                    break;
                 }
             }
         }
@@ -699,6 +700,10 @@ mod tests {
         assert_eq!(two.text, "two");
         assert_eq!(inner[1].task, Some(true));
         assert!(matches!(&inner[1].blocks[0], Block::Paragraph(p) if p.text == "inner b\ncontinued"));
+        // Only the first box is the task's: the text may begin with another.
+        let [Block::List { items, .. }] = &parse("- [ ] [x] is how done looks")[..] else { panic!() };
+        assert_eq!(items[0].task, Some(false));
+        assert!(matches!(&items[0].blocks[0], Block::Paragraph(p) if p.text == "[x] is how done looks"));
     }
 
     #[test]
