@@ -513,6 +513,7 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
     }
     let bytes = src.as_bytes();
     let mut unclosed = Unclosed::default();
+    let mut brackets = Brackets::default();
     let mut i = 0;
     let mut plain = 0;
     while i < bytes.len() {
@@ -559,7 +560,7 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
                 inline_into(&src[i + 2..end], Mark { strike: true, ..mark }, out, depth + 1);
                 end + 2
             }),
-            b'[' => link_at(src, i).map(|(text, url, end)| {
+            b'[' => link_at(src, i, &mut brackets).map(|(text, url, end)| {
                 push_text(out, &src[plain..i], mark);
                 let linked = with_link(out, mark, url);
                 inline_into(text, linked, out, depth + 1);
@@ -595,30 +596,47 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
     push_text(out, &src[plain..], mark);
 }
 
-/// `[text](url "title")` at `i`: the text, the URL and the index after it.
-fn link_at(src: &str, i: usize) -> Option<(&str, &str, usize)> {
+/// What a paragraph's search for links has worked out, so text full of
+/// brackets is read once, not once per bracket.
+#[derive(Default)]
+struct Brackets {
+    /// Every `[` that has a `]` of its own, with that `]`, sorted; worked
+    /// out at the first `[`.
+    pairs: Option<Vec<(usize, usize)>>,
+    /// Where a search for `)` found none: there is none after it either.
+    no_paren: Option<usize>,
+}
+
+/// The `[` and `]` of `src` that belong together.
+fn bracket_pairs(src: &str) -> Vec<(usize, usize)> {
     let bytes = src.as_bytes();
-    let mut depth = 0;
-    let mut close = None;
-    let mut j = i;
+    let (mut open, mut pairs) = (Vec::new(), Vec::new());
+    let mut j = 0;
     while j < bytes.len() {
         match bytes[j] {
             b'\\' => j += 1,
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(j);
-                    break;
-                }
-            }
+            b'[' => open.push(j),
+            b']' => pairs.extend(open.pop().map(|from| (from, j))),
             _ => {}
         }
         j += 1;
     }
-    let close = close?;
+    pairs.sort_unstable();
+    pairs
+}
+
+/// `[text](url "title")` at `i`: the text, the URL and the index after it.
+fn link_at<'a>(src: &'a str, i: usize, brackets: &mut Brackets) -> Option<(&'a str, &'a str, usize)> {
+    let pairs = brackets.pairs.get_or_insert_with(|| bracket_pairs(src));
+    let close = pairs.binary_search_by_key(&i, |(open, _)| *open).ok().map(|at| pairs[at].1)?;
     let rest = src.get(close + 1..)?.strip_prefix('(')?;
-    let end = rest.find(')')?;
+    if brackets.no_paren.is_some_and(|from| close + 2 >= from) {
+        return None;
+    }
+    let Some(end) = rest.find(')') else {
+        brackets.no_paren = Some(close + 2);
+        return None;
+    };
     let target = rest[..end].trim();
     let url = target.split_once([' ', '\t']).map_or(target, |(u, _)| u);
     let url = url.trim_start_matches('<').trim_end_matches('>');
@@ -729,8 +747,11 @@ mod tests {
         assert!(!parse(&quotes).is_empty());
         let lists = "- ".repeat(50_000) + "x";
         assert!(!parse(&lists).is_empty());
-        let links = "[".repeat(20_000) + &"x](u)".repeat(20_000);
+        // Brackets are paired in one pass, and a missing `)` is looked for once.
+        let links = "[".repeat(100_000) + &"x](u)".repeat(100_000);
         assert!(!parse_inline(&links).text.is_empty());
+        assert!(!parse_inline(&"[".repeat(200_000)).text.is_empty());
+        assert!(!parse_inline(&"[x](".repeat(100_000)).text.is_empty());
         // Markers that never close: searched once, not once per marker.
         let stars = "*".repeat(3) + &"_a ".repeat(200_000);
         assert!(!parse_inline(&stars).text.is_empty());
