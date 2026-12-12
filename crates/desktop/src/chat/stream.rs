@@ -717,7 +717,7 @@ fn context_used(entries: &[Entry]) -> u64 {
         .iter()
         .rev()
         .find(|e| e.message.role == Role::Assistant && !e.message.failed && e.message.usage.input_tokens > 0)
-        .map_or(0, |e| e.message.usage.input_tokens + e.message.usage.output_tokens)
+        .map_or(0, |e| e.message.usage.total())
 }
 
 /// Context use that triggers compaction for a model with `window` tokens.

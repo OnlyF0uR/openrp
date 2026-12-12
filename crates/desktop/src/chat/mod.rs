@@ -567,7 +567,7 @@ impl Conversation {
     /// Tokens billed for the story, the replies swiped away included.
     fn tokens(&self) -> u64 {
         if self.load == Load::Loaded {
-            self.entries.iter().map(|e| e.message.total_tokens()).sum()
+            self.entries.iter().map(|e| e.message.total_tokens()).fold(0, u64::saturating_add)
         } else {
             self.indexed_tokens
         }
@@ -1301,7 +1301,7 @@ impl Chat {
         let saved = self.conversations.iter().filter(|c| !c.is_fresh());
         saved.fold(Totals::default(), |t, c| Totals {
             cost: t.cost + c.cost(),
-            tokens: t.tokens + c.tokens(),
+            tokens: t.tokens.saturating_add(c.tokens()),
             sessions: t.sessions + 1,
         })
     }
@@ -2098,7 +2098,7 @@ fn price(model: &Model) -> String {
 
 /// Caption for a finished reply, e.g. `Claude Sonnet 5.5 · 1,204 tokens · $0.0031`.
 fn usage_caption(model: &str, usage: Usage, cost: f64) -> String {
-    let tokens = usage.input_tokens + usage.output_tokens;
+    let tokens = usage.total();
     match (tokens, cost > 0.0) {
         (0, _) => model.to_owned(),
         (_, true) => format!("{model}  ·  {} tokens  ·  {}", group_digits(tokens), format_cost(cost)),

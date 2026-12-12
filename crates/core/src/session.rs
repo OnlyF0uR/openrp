@@ -300,7 +300,7 @@ impl Session {
     /// Total tokens billed for this session, the replies swiped away included.
     #[must_use]
     pub fn tokens(&self) -> u64 {
-        self.messages.iter().map(StoredMessage::total_tokens).sum()
+        self.messages.iter().map(StoredMessage::total_tokens).fold(0, u64::saturating_add)
     }
 
     /// Brings a session written by an older format up to this one.
@@ -557,9 +557,7 @@ impl StoredMessage {
     /// Tokens billed for this message and the replies swiped away under it.
     #[must_use]
     pub fn total_tokens(&self) -> u64 {
-        self.usage.input_tokens
-            + self.usage.output_tokens
-            + self.swipes.iter().flatten().map(Self::total_tokens).sum::<u64>()
+        self.swipes.iter().flatten().map(Self::total_tokens).fold(self.usage.total(), u64::saturating_add)
     }
 }
 
@@ -892,6 +890,20 @@ mod tests {
             messages: vec![StoredMessage::new(Role::User, "hi".into()), reply],
             ..Session::default()
         }
+    }
+
+    #[test]
+    fn hostile_token_counts_do_not_overflow() {
+        // A server or a story file can claim any count.
+        let mut story = session("a", 1, 0.0);
+        let huge = Usage { cached_tokens: u64::MAX, cache_write_tokens: u64::MAX, ..Usage::new(u64::MAX, u64::MAX) };
+        story.messages[1].usage = huge;
+        story.messages[1].swipes = vec![vec![story.messages[1].clone()]];
+        story.messages.push(story.messages[1].clone());
+        assert_eq!(story.tokens(), u64::MAX);
+        assert_eq!((huge + huge).input_tokens, u64::MAX);
+        let priced = crate::Model { input_cost_per_million: 1.0, output_cost_per_million: 1.0, ..Default::default() };
+        assert!(priced.cost(huge).is_finite());
     }
 
     #[test]

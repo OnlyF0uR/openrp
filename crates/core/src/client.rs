@@ -136,7 +136,7 @@ impl Model {
     pub fn cost(&self, usage: crate::Usage) -> f64 {
         let cached = usage.cached_tokens;
         let written = usage.cache_write_tokens;
-        let uncached = usage.input_tokens.saturating_sub(cached + written);
+        let uncached = usage.input_tokens.saturating_sub(cached.saturating_add(written));
         (uncached as f64 * self.input_cost_per_million
             + cached as f64 * self.cache_read_cost_per_million.unwrap_or(self.input_cost_per_million)
             + written as f64 * self.cache_write_cost_per_million.unwrap_or(self.input_cost_per_million)
