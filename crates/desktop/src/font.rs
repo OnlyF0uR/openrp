@@ -481,7 +481,6 @@ mod tests {
                 let bitmap = fonts.face(font).rasterize(glyph, 16.0).expect("CJK glyphs have ink");
                 assert!(bitmap.w > 4 && bitmap.h > 4);
             }
-            eprintln!("{c:?} -> font {font:?}, glyph {glyph}");
         }
     }
 
@@ -489,7 +488,8 @@ mod tests {
     fn kerning_comes_from_gpos() {
         let face = &Fonts::load().embedded[0];
         let (a, v) = (face.glyph('A').unwrap(), face.glyph('V').unwrap());
-        assert!(face.kerning(a, v) < 0.0, "Inter kerns AV");
-        assert!(face.kerning(a, v) < 0.0, "cached value matches");
+        let kerned = face.kerning(a, v);
+        assert!(kerned < 0.0, "Inter kerns AV");
+        assert!((face.kerning(a, v) - kerned).abs() < f32::EPSILON, "the cached value matches");
     }
 }

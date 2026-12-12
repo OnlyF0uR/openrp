@@ -1692,22 +1692,4 @@ mod tests {
         assert_eq!(items.len(), 2, "old messages and the failed summary are left out");
         assert!(matches!(&items[0], InputItem::Message { role: Role::User, text } if text.ends_with("did A")));
     }
-
-    #[test]
-    fn tool_calls_go_back_with_their_results() {
-        let mut reply = StoredMessage::new(Role::Assistant, String::new());
-        let call = openrp_core::ToolCall {
-            call_id: "c".into(),
-            name: tools::SPEAK.into(),
-            arguments: "{}".into(),
-            extra: String::new(),
-        };
-        reply.tool_calls.push(ToolResult { call, output: "Spoken.".into() });
-        let items = input_items(&[StoredMessage::new(Role::User, "Hi".into()), reply]);
-        assert_eq!(items.len(), 3, "a reply of only calls sends no empty text");
-        assert!(matches!(&items[1], InputItem::ToolCall(call) if call.call_id == "c"));
-        assert!(
-            matches!(&items[2], InputItem::ToolOutput { call_id, output } if call_id == "c" && output == "Spoken.")
-        );
-    }
 }

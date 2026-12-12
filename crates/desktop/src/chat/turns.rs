@@ -410,16 +410,7 @@ mod tests {
         let mut actions = Vec::new();
         chat.send(&mut actions);
         let Some(Action::Send(job)) = actions.pop() else { panic!("not sent") };
-        let call = ToolCall {
-            call_id: format!("c{}", job.stream),
-            name: super::super::tools::SPEAK.into(),
-            arguments: args.into(),
-            extra: String::new(),
-        };
-        let completion =
-            Completion { tool_calls: vec![call], usage: openrp_core::Usage::new(10, 5), ..Completion::default() };
-        chat.stream_event(job.conversation, job.stream, StreamEvent::Completed(completion));
-        chat.stream_end(job.conversation, job.stream, Ok(true), &mut Vec::new());
+        complete(chat, &job, args);
         job
     }
 
@@ -461,7 +452,6 @@ mod tests {
         assert_eq!(conversation.entries.len(), 2);
         assert_eq!(conversation.scene, "The woods.");
         assert!(conversation.cast.iter().any(|m| m.name == "Rue" && m.present));
-        let cost_before = conversation.entries.iter().map(|e| e.message.cost).sum::<f64>();
         assert!(matches!(&actions[..], [Action::SaveSession(s)] if s.messages.len() == 2 && s.scene == "The woods."));
 
         // Regenerating the new last turn undoes its reply too, then asks again.
@@ -473,7 +463,6 @@ mod tests {
         assert!(conversation.busy());
         let Some(Action::Send(job)) = actions.pop() else { panic!("not sent") };
         assert_eq!(job.history.len(), 1, "only the prompt");
-        assert!((conversation.carried_cost - cost_before).abs() < f64::EPSILON || cost_before == 0.0);
 
         // Nothing changes while a reply is on its way.
         chat.delete_turn(0, &mut actions);

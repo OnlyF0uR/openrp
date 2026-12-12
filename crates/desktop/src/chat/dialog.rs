@@ -323,6 +323,14 @@ impl CharacterForm {
         self.fields.set_idle(search);
     }
 
+    /// Moves from the search into the first memory it found, if any.
+    fn focus_found(&mut self) {
+        if let Some(&first) = self.listed().first() {
+            self.searching(false);
+            self.fields.focus(first);
+        }
+    }
+
     /// The caret of the field that has the keys.
     pub(super) fn caret(&self) -> Option<Rect> {
         if self.search.idle() { self.fields.caret() } else { self.search.caret() }
@@ -719,10 +727,7 @@ impl Chat {
                 }
                 // Enter or Down goes to the first memory found.
                 Key::Named(NamedKey::Enter | NamedKey::ArrowDown) if !form.search.idle() => {
-                    if let Some(&first) = form.listed().first() {
-                        form.searching(false);
-                        form.fields.focus(first);
-                    }
+                    form.focus_found();
                     return;
                 }
                 Key::Named(NamedKey::Escape) => {}
@@ -1559,15 +1564,7 @@ mod tests {
         assert!(form.listed().is_empty());
         form.search.replace(0, "sand");
         // Enter goes to the first memory found, where × or editing works.
-        let enter = |chat: &mut Chat| {
-            let form = chat.character_form().unwrap();
-            if let Some(&first) = form.listed().first() {
-                form.searching(false);
-                form.fields.focus(first);
-            }
-        };
-        enter(&mut chat);
-        let form = chat.character_form().unwrap();
+        form.focus_found();
         assert_eq!((form.search.idle(), form.fields.focused()), (true, 2));
         form.fields.remove(2);
         let mut actions = Vec::new();

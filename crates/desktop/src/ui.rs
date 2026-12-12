@@ -556,41 +556,13 @@ mod tests {
     #[test]
     fn icons_are_square_glyphs_of_the_icon_font() {
         let fonts = Fonts::load();
-        let all = [
-            icon::ARROW_UP,
-            icon::BRAIN,
-            icon::CHECK,
-            icon::CHEVRON_DOWN,
-            icon::CHEVRON_RIGHT,
-            icon::CHEVRON_LEFT,
-            icon::PEN,
-            icon::REFRESH,
-            icon::TRASH,
-            icon::COPY,
-            icon::DRAMA,
-            icon::ELLIPSIS,
-            icon::GLOBE,
-            icon::PLUS,
-            icon::SEARCH,
-            icon::SETTINGS,
-            icon::USERS,
-            icon::WAND,
-            icon::PARENTHESES,
-            icon::IMPORT,
-            icon::PALETTE,
-            icon::SPARKLES,
-            icon::CHART,
-            icon::PLUG,
-            icon::FOLDER,
-            icon::MESSAGE,
-            icon::BOOK,
-            icon::FORWARD,
-            icon::SLIDERS,
-            icon::NEW_CHAT,
-            icon::PANEL_CLOSE,
-            icon::PANEL_OPEN,
-            icon::X,
-        ];
+        // Read from this file, so an icon added later is checked as well.
+        let all: Vec<char> = include_str!("ui.rs")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub const ")?.split_once(": char = '\\u{")?.1.split_once('}'))
+            .filter_map(|(hex, _)| char::from_u32(u32::from_str_radix(hex, 16).ok()?))
+            .collect();
+        assert!(all.len() >= 37 && all.contains(&icon::X), "the icons are found");
         for glyph in all {
             assert_eq!(fonts.resolve(FontId::ICON, glyph, None).0, FontId::ICON, "{:x}", u32::from(glyph));
             // `icon::draw` centres on the advance: it must be the em.

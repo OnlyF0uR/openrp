@@ -43,7 +43,7 @@ mod tests {
     fn decodes_events() {
         let mut d = Decoder::default();
         let stream = "event: x\r\ndata: {\"a\":1}\r\n\r\n: comment\ndata:one\ndata: two\n\n\ndata: tail";
-        let events: Vec<_> = stream.lines().chain([""]).filter_map(|l| d.line(l)).collect();
+        let events: Vec<_> = stream.split('\n').chain([""]).filter_map(|l| d.line(l)).collect();
         assert_eq!(events, ["{\"a\":1}", "one\ntwo", "tail"]);
     }
 }
