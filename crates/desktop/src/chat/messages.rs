@@ -53,7 +53,7 @@ const RISE: f32 = 8.0;
 /// Where a laid-out document was drawn, for hit-testing after the frame.
 struct Target {
     entry: usize,
-    doc: u8,
+    doc: usize,
     origin: (f32, f32),
     rect: Rect,
 }
@@ -396,8 +396,9 @@ impl Chat {
             self.scroll_target = (self.scroll_target + ui.scroll).clamp(0.0, max_scroll);
             self.stick_to_bottom = self.scroll_target >= max_scroll - 1.0;
         }
-        // Dragging a selection past the edges scrolls.
-        if self.dragging && ui.down {
+        // Dragging a selection past the edges scrolls (not once the pointer
+        // left the window, when it is at `f32::MIN`: hold still).
+        if self.dragging && ui.down && ui.mouse.1 > f32::MIN {
             let over = if ui.mouse.1 < view.y {
                 ui.mouse.1 - view.y
             } else if ui.mouse.1 > view.bottom() {
@@ -490,7 +491,7 @@ impl Chat {
                 more: more && turn.end == entry_count,
                 swipes: swipes.filter(|_| turn.end == entry_count),
             });
-            let sel = |doc: u8, d: &Doc| selected_range(selection, index, doc, d);
+            let sel = |doc: usize, d: &Doc| selected_range(selection, index, doc, d);
             if editing.is_some() {
                 let mut top = area.y;
                 for (k, (_, character)) in slots.iter().enumerate().filter(|(_, (id, _))| *id == entry.id) {
@@ -661,7 +662,7 @@ impl Chat {
                     None
                 };
                 for (k, (part, doc)) in entry.part_docs.iter_mut().enumerate() {
-                    let Ok(doc_id) = u8::try_from(k + 2) else { break };
+                    let doc_id = k + 2;
                     if k > 0 {
                         top += PART_GAP;
                     }
@@ -837,7 +838,9 @@ impl Chat {
         }
         if self.dragging {
             if ui.down {
-                if let (Some(pos), Some((anchor, _))) = (hit(ui.mouse), self.selection) {
+                if let (Some(pos), Some((anchor, _))) =
+                    (hit(ui.mouse).filter(|_| ui.mouse.1 > f32::MIN), self.selection)
+                {
                     self.selection = Some((anchor, pos));
                 }
             } else {
@@ -1107,7 +1110,7 @@ fn toggle_row(p: &mut Painter, ui: &mut Ui, origin: (f32, f32), row: &Toggle<'_>
 fn selected_range(
     selection: Option<(SelPos, SelPos)>,
     entry: usize,
-    doc_id: u8,
+    doc_id: usize,
     doc: &Doc,
 ) -> Option<((usize, usize), (usize, usize))> {
     let (a, b) = selection?;

@@ -106,7 +106,8 @@ impl Chat {
         let composer = &mut self.composer;
         if composer.mark().is_some() {
             composer.set_mark(None);
-        } else if composer.selection().is_empty() {
+        } else if composer.text()[composer.selection()].trim().is_empty() {
+            // Nothing picked, or only spaces: the instruction starts here.
             composer.set_mark(Some(composer.cursor()));
         } else {
             // Its own word, so the parentheses read as an aside's.

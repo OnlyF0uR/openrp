@@ -369,11 +369,11 @@ impl Entry {
 
     /// Document `id` of the entry: `0` its reasoning, `1` its message and
     /// from `2` its parts, in that (selection) order.
-    fn doc_by_id(&self, id: u8) -> Option<&Doc> {
+    fn doc_by_id(&self, id: usize) -> Option<&Doc> {
         match id {
             0 => self.reasoning_doc.as_ref(),
             1 => self.doc.as_ref(),
-            k => self.part_docs.get(usize::from(k - 2)).map(|(_, doc)| doc),
+            k => self.part_docs.get(k - 2).map(|(_, doc)| doc),
         }
     }
 
@@ -629,7 +629,7 @@ impl Conversation {
 
 /// A position in the open conversation: entry, document (0 reasoning,
 /// 1 content), text piece and byte.
-type SelPos = (usize, u8, usize, usize);
+type SelPos = (usize, usize, usize, usize);
 
 /// One row of a drop-down menu.
 #[derive(Default)]
@@ -1440,8 +1440,8 @@ impl Chat {
         let conversation = self.open_conversation()?;
         let mut out = String::new();
         for (index, entry) in conversation.entries.iter().enumerate().take(to.0 + 1).skip(from.0) {
-            let first = u8::from(!entry.reasoning_shown(self.reasoning_view));
-            let last = u8::try_from(entry.part_docs.len() + 1).unwrap_or(u8::MAX);
+            let first = usize::from(!entry.reasoning_shown(self.reasoning_view));
+            let last = entry.part_docs.len() + 1;
             for doc_id in first..=last {
                 let Some(doc) = entry.doc_by_id(doc_id) else { continue };
                 if (index, doc_id) < (from.0, from.1) || (index, doc_id) > (to.0, to.1) {
@@ -2393,6 +2393,11 @@ mod tests {
         chat.toggle_ooc();
         assert_eq!(chat.composer.text(), "I (kn)ock (slowly) twice.", "set apart from the word before it");
         assert_eq!(tools::asides(chat.composer.text()).len(), 2);
+        // Picked spaces are nothing to set apart: the mark goes on instead.
+        chat.composer.set_cursor(1, false);
+        chat.composer.set_cursor(2, true);
+        chat.toggle_ooc();
+        assert_eq!((chat.composer.text(), chat.composer.mark()), ("I (kn)ock (slowly) twice.", Some(2)));
     }
 
     #[test]
