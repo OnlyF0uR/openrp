@@ -404,12 +404,38 @@ fn push_text(out: &mut Inline, text: &str, mark: Mark) {
     }
 }
 
+/// Where a search for a closing run found none, per marker and length:
+/// text full of markers that never close is then searched once, not once
+/// per marker (a reply is parsed again on every delta).
+#[derive(Default)]
+struct Unclosed(Vec<((u8, usize), Vec<bool>)>);
+
 /// Finds the closing run of exactly `n` `c`s after `from`, not preceded by
 /// whitespace and not inside a code span.
-fn closing_run(src: &str, from: usize, c: u8, n: usize) -> Option<usize> {
+fn closing_run(src: &str, from: usize, c: u8, n: usize, unclosed: &mut Unclosed) -> Option<usize> {
+    let known = unclosed.0.iter().position(|(kind, _)| *kind == (c, n));
+    if known.is_some_and(|at| unclosed.0[at].1.get(from) == Some(&true)) {
+        return None;
+    }
+    let found = search_run(src, from, c, n, |_| {});
+    if found.is_none() {
+        let at = known.unwrap_or_else(|| {
+            unclosed.0.push(((c, n), vec![false; src.len()]));
+            unclosed.0.len() - 1
+        });
+        // A search from anywhere this one passed through goes the same way.
+        let dead = &mut unclosed.0[at].1;
+        search_run(src, from, c, n, |i| dead[i] = true);
+    }
+    found
+}
+
+/// [`closing_run`]'s search, telling `visit` each place it looks at.
+fn search_run(src: &str, from: usize, c: u8, n: usize, mut visit: impl FnMut(usize)) -> Option<usize> {
     let bytes = src.as_bytes();
     let mut i = from;
     while i < bytes.len() {
+        visit(i);
         match bytes[i] {
             b'\\' => i += 2,
             b'`' => {
@@ -485,6 +511,7 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
         return;
     }
     let bytes = src.as_bytes();
+    let mut unclosed = Unclosed::default();
     let mut i = 0;
     let mut plain = 0;
     while i < bytes.len() {
@@ -513,7 +540,7 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
                 let run = bytes[i..].iter().take_while(|x| **x == b).count().min(3);
                 let opens = bytes.get(i + run).is_some_and(|n| !n.is_ascii_whitespace());
                 let intraword = b == b'_' && i > 0 && bytes[i - 1].is_ascii_alphanumeric();
-                (opens && !intraword).then(|| closing_run(src, i + run, b, run)).flatten().map(|end| {
+                (opens && !intraword).then(|| closing_run(src, i + run, b, run, &mut unclosed)).flatten().map(|end| {
                     push_text(out, &src[plain..i], mark);
                     let inner = Mark { strong: mark.strong || run >= 2, emphasis: mark.emphasis || run != 2, ..mark };
                     inline_into(&src[i + run..end], inner, out, depth + 1);
@@ -526,7 +553,7 @@ fn inline_into(src: &str, mark: Mark, out: &mut Inline, depth: usize) {
                 inline_into(&src[i + open..i + n], Mark { aside: true, ..mark }, out, depth + 1);
                 i + n + ASIDE.1.len_utf8()
             }),
-            b'~' if bytes.get(i + 1) == Some(&b'~') => closing_run(src, i + 2, b'~', 2).map(|end| {
+            b'~' if bytes.get(i + 1) == Some(&b'~') => closing_run(src, i + 2, b'~', 2, &mut unclosed).map(|end| {
                 push_text(out, &src[plain..i], mark);
                 inline_into(&src[i + 2..end], Mark { strike: true, ..mark }, out, depth + 1);
                 end + 2
@@ -699,7 +726,8 @@ mod tests {
         assert!(!parse(&lists).is_empty());
         let links = "[".repeat(20_000) + &"x](u)".repeat(20_000);
         assert!(!parse_inline(&links).text.is_empty());
-        let stars = "*".repeat(3) + &"_a ".repeat(10_000);
+        // Markers that never close: searched once, not once per marker.
+        let stars = "*".repeat(3) + &"_a ".repeat(200_000);
         assert!(!parse_inline(&stars).text.is_empty());
     }
 }
