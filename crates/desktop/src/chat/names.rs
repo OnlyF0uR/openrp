@@ -334,7 +334,9 @@ pub fn unknown(text: &str, cast: &[CastMember], player: Option<&Player>) -> Vec<
             found.push(name);
         }
     };
-    for raw in text.split(char::is_whitespace) {
+    // A line's end ends a run (the empty word after it); the spaces between
+    // two words, however many, do not.
+    for raw in text.lines().flat_map(|line| line.split_whitespace().chain([""])) {
         // Punctuation around a word ends a run after it (or before it).
         let word = unpossessed(raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’'))
             .trim_matches(|c: char| !c.is_alphanumeric());
@@ -403,6 +405,8 @@ mod tests {
         let player = Player { name: "Aixios Avenor".into(), ..Player::default() };
         let new = |text: &str| unknown(text, &cast, Some(&player));
         assert_eq!(new("I wave Mon Mothma over to our table."), ["Mon Mothma"]);
+        assert_eq!(new("I wave Mon  Mothma over."), ["Mon Mothma"], "two spaces are one name still");
+        assert_eq!(new("I call Ahsoka\n\nRex walks in"), ["Ahsoka", "Rex"], "a line's end is not");
         assert_eq!(new("Then Ahsoka walks in, and General Kenobi nods."), ["Ahsoka"], "a known surname");
         assert_eq!(new("\"Lyra, call Senator Bel Iblis.\" I sit down."), ["Bel Iblis"], "a title is not the name");
         assert!(new("I look at you. She smiles. Okay then.").is_empty(), "sentence openers");
