@@ -7,7 +7,7 @@
 //! thread, so the UI never blocks.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
@@ -853,59 +853,20 @@ impl App {
             // ponytail: not streamed, cancellable or billed to the story; the
             // reply is one short call. Stream it if generations grow long.
             Action::GenerateCharacter(job) => self.spawn(move |client, _| {
-                let (name, description, parameters) = chat::generator_tool();
-                let request = ResponseRequest {
-                    model: &job.model,
-                    instructions: Some(&job.instructions),
-                    reasoning: job.reasoning,
-                    input: &[InputItem::text(Role::User, job.idea)],
-                    tools: &[ToolSpec { name, description, parameters: &parameters }],
-                    tool_choice: Some(ToolChoice::Function(name)),
-                    temperature: None,
-                };
-                let mut made = None;
-                let result = client.stream_response(&request, &AtomicBool::new(false), |event| {
-                    // A call cut off may be incomplete: not used.
-                    if let StreamEvent::Completed(completion) = event
-                        && completion.incomplete.is_none()
-                    {
-                        made = completion.tool_calls.into_iter().next();
-                    }
-                });
+                let ask = (job.model.as_str(), job.reasoning, job.instructions.as_str());
+                let result = forced_call(client, ask, chat::generator_tool(), job.idea, &AtomicBool::new(false));
                 WorkerEvent::CharacterGenerated {
                     conversation: job.conversation,
                     request: job.request,
-                    result: result.map(|_| made),
+                    result: result.map(|(made, _)| made),
                 }
             }),
             // ponytail: like the generator, not streamed; the chat gives up
             // on one that takes too long, and reads its turns again next time.
             Action::ReviewMemories(job) => self.spawn(move |client, _| {
-                let (name, description, parameters) = chat::review_tool();
-                let request = ResponseRequest {
-                    model: &job.model,
-                    instructions: Some(&job.instructions),
-                    reasoning: job.reasoning,
-                    input: &[InputItem::text(Role::User, job.transcript)],
-                    tools: &[ToolSpec { name, description, parameters: &parameters }],
-                    tool_choice: Some(ToolChoice::Function(name)),
-                    temperature: None,
-                };
-                let (mut made, mut used) = (None, Usage::default());
-                let result = client.stream_response(&request, &job.cancel, |event| {
-                    // A call cut off may be incomplete: not used.
-                    if let StreamEvent::Completed(completion) = event {
-                        used = completion.usage;
-                        if completion.incomplete.is_none() {
-                            made = completion.tool_calls.into_iter().next();
-                        }
-                    }
-                });
-                WorkerEvent::MemoriesReviewed {
-                    conversation: job.conversation,
-                    request: job.request,
-                    result: result.map(|_| (made, used)),
-                }
+                let ask = (job.model.as_str(), job.reasoning, job.instructions.as_str());
+                let result = forced_call(client, ask, chat::review_tool(), job.transcript, &job.cancel);
+                WorkerEvent::MemoriesReviewed { conversation: job.conversation, request: job.request, result }
             }),
             Action::SelectModel(model) => {
                 self.config.model = Some(model);
@@ -987,7 +948,7 @@ impl App {
             Action::ImportLore => self.spawn(|_, _| {
                 let picked =
                     platform::pick_files("Import a lorebook", ("Lorebooks and cards", &["json", "png"]), false);
-                let read = |path: &std::path::Path| {
+                let read = |path: &Path| {
                     read_file(path).and_then(|bytes| openrp_core::read_lorebook(&bytes).map_err(|e| e.to_string()))
                 };
                 WorkerEvent::LoreImported(match picked {
@@ -1514,7 +1475,7 @@ fn report<T>(listing: Result<(Vec<T>, Vec<Error>), Error>, what: &str) -> (Vec<T
 const MAX_IMPORT: u64 = 20 << 20;
 
 /// Reads a file the user picked, refusing huge ones.
-fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     read_up_to(path, MAX_IMPORT)
 }
 
@@ -1522,7 +1483,7 @@ fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 const MAX_STORY: u64 = 256 << 20;
 
 /// Reads the file at `path` unless it is larger than `limit` bytes.
-fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
+fn read_up_to(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let too_big = std::fs::metadata(path).map_err(|e| e.to_string())?.len() > limit;
     if too_big {
         Err(format!("the file is larger than {} MB", limit >> 20))
@@ -1531,23 +1492,53 @@ fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Asks for story files and reads each, its portraits copied in under
-/// fresh names. Runs on a worker.
-fn import_stories(portraits: &Portraits) -> WorkerEvent {
-    let filter = ("OpenRP stories", &[STORY_EXTENSION][..]);
-    let paths = match platform::pick_files("Import stories", filter, true) {
-        Ok(paths) => paths,
-        Err(e) => {
-            let errors = vec![format!("Could not open the file picker: {e}")];
-            return WorkerEvent::StoriesImported { stories: Vec::new(), errors };
-        }
+/// Asks `model` (with its `reasoning` and `instructions`) about `text` in
+/// one request that must call `tool`: the call it made, unless it was cut
+/// off (it may then be incomplete), and what the request used. Runs on a
+/// worker, until `cancel` is raised.
+fn forced_call(
+    client: &Client,
+    (model, reasoning, instructions): (&str, Option<&str>, &str),
+    (name, description, parameters): (&str, &str, serde_json::Value),
+    text: String,
+    cancel: &AtomicBool,
+) -> Result<(Option<ToolCall>, Usage), Error> {
+    let request = ResponseRequest {
+        model,
+        instructions: Some(instructions),
+        reasoning,
+        input: &[InputItem::text(Role::User, text)],
+        tools: &[ToolSpec { name, description, parameters: &parameters }],
+        tool_choice: Some(ToolChoice::Function(name)),
+        temperature: None,
     };
-    let (mut stories, mut errors) = (Vec::new(), Vec::new());
+    let (mut made, mut used) = (None, Usage::default());
+    client.stream_response(&request, cancel, |event| {
+        if let StreamEvent::Completed(completion) = event {
+            used = completion.usage;
+            if completion.incomplete.is_none() {
+                made = completion.tool_calls.into_iter().next();
+            }
+        }
+    })?;
+    Ok((made, used))
+}
+
+/// Asks for files of `filter` and has `read` make something of each: what
+/// it made, and why the rest could not be imported. Runs on a worker.
+fn import<T>(
+    title: &str,
+    filter: platform::Filter<'_>,
+    read: impl Fn(&Path) -> Result<T, String>,
+) -> (Vec<T>, Vec<String>) {
+    let paths = match platform::pick_files(title, filter, true) {
+        Ok(paths) => paths,
+        Err(e) => return (Vec::new(), vec![format!("Could not open the file picker: {e}")]),
+    };
+    let (mut made, mut errors) = (Vec::new(), Vec::new());
     for path in paths {
-        let read = read_up_to(&path, MAX_STORY)
-            .and_then(|bytes| openrp_core::read_story(&bytes, portraits).map_err(|e| e.to_string()));
-        match read {
-            Ok(story) => stories.push(story),
+        match read(&path) {
+            Ok(item) => made.push(item),
             Err(e) => {
                 let name =
                     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -1556,40 +1547,30 @@ fn import_stories(portraits: &Portraits) -> WorkerEvent {
             }
         }
     }
+    (made, errors)
+}
+
+/// Asks for story files and reads each, its portraits copied in under
+/// fresh names. Runs on a worker.
+fn import_stories(portraits: &Portraits) -> WorkerEvent {
+    let (stories, errors) = import("Import stories", ("OpenRP stories", &[STORY_EXTENSION]), |path| {
+        let bytes = read_up_to(path, MAX_STORY)?;
+        openrp_core::read_story(&bytes, portraits).map_err(|e| e.to_string())
+    });
     WorkerEvent::StoriesImported { stories, errors }
 }
 
 /// Asks for character cards and reads each: a PNG card's image becomes
 /// the character's portrait, copied in under a fresh name. Runs on a worker.
 fn import_cards(portraits: &Portraits) -> WorkerEvent {
-    let paths = match platform::pick_files("Import character cards", ("Character cards", &["png", "json"]), true) {
-        Ok(paths) => paths,
-        Err(e) => {
-            return WorkerEvent::CardsImported {
-                characters: Vec::new(),
-                errors: vec![format!("Could not open the file picker: {e}")],
-            };
+    let (characters, errors) = import("Import character cards", ("Character cards", &["png", "json"]), |path| {
+        let bytes = read_file(path)?;
+        let mut character = openrp_core::read_card(&bytes).map_err(|e| e.to_string())?;
+        if bytes.starts_with(b"\x89PNG") {
+            character.portrait = portraits.add(&bytes).map_err(|e| e.to_string())?;
         }
-    };
-    let (mut characters, mut errors) = (Vec::new(), Vec::new());
-    for path in paths {
-        let read = read_file(&path).and_then(|bytes| {
-            let mut character = openrp_core::read_card(&bytes).map_err(|e| e.to_string())?;
-            if bytes.starts_with(b"\x89PNG") {
-                character.portrait = portraits.add(&bytes).map_err(|e| e.to_string())?;
-            }
-            Ok(character)
-        });
-        match read {
-            Ok(character) => characters.push(character),
-            Err(e) => {
-                let name =
-                    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                log::error(format!("could not import {name}: {e}"));
-                errors.push(format!("Could not import {name}: {e}"));
-            }
-        }
-    }
+        Ok(character)
+    });
     WorkerEvent::CardsImported { characters, errors }
 }
 
