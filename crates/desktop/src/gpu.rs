@@ -222,13 +222,9 @@ impl Renderer {
             return Frame::Skipped;
         }
         self.draw.upload(&self.queue, glyphs, images);
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                // Draw this one, reconfigure for the next.
-                self.surface.configure(&self.device, &self.config);
-                frame
-            }
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
                 return Frame::Retry;
@@ -244,6 +240,12 @@ impl Renderer {
         let commands = self.draw.encode(&self.device, &self.queue, (&view, size), instances, scale, clear);
         self.queue.submit([commands]);
         self.queue.present(frame);
+        if suboptimal {
+            // Reconfigured for the next frame, and only now: configuring a
+            // surface while a frame of it is out fails and leaves it
+            // unconfigured, so nothing is drawn again until a resize.
+            self.surface.configure(&self.device, &self.config);
+        }
         Frame::Drawn
     }
 }
