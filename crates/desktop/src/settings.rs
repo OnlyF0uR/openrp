@@ -20,7 +20,7 @@ const SIZE: (f32, f32) = (940.0, 660.0);
 /// Width of the list of pages at its left.
 const NAV: f32 = 196.0;
 /// Height of a settings row.
-const ROW_H: f32 = 58.0;
+pub const ROW_H: f32 = 58.0;
 
 /// Usage summed over every saved session.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -123,7 +123,7 @@ impl SettingsView {
         actions: &mut Vec<Action>,
     ) {
         if self.tab == Tab::Provider && self.form.key(event, mods, cb) {
-            self.connect(actions);
+            self.form.connect(actions);
         }
     }
 
@@ -138,13 +138,6 @@ impl SettingsView {
     #[must_use]
     pub fn caret(&self) -> Option<Rect> {
         (self.tab == Tab::Provider).then(|| self.form.caret()).flatten()
-    }
-
-    /// Asks to use the provider entered, if the form accepts it.
-    fn connect(&mut self, actions: &mut Vec<Action>) {
-        if let Some((base_url, api_key)) = self.form.submit() {
-            actions.push(Action::Connect { base_url, api_key });
-        }
     }
 
     /// Draws the settings over `view`. `utility` names the background
@@ -273,7 +266,7 @@ impl SettingsView {
                 self.form.draw(p, ui, form.x + 16.0, form.y + 16.0, inner, actions);
                 let connect = Rect::new(form.right() - 16.0 - 120.0, form.y + 16.0 + form_h + 20.0, 120.0, 30.0);
                 if button(p, ui, connect, "Connect", ButtonStyle::Primary, true) {
-                    self.connect(actions);
+                    self.form.connect(actions);
                 }
                 y += form.h + 34.0;
 
@@ -318,13 +311,13 @@ fn dropdown(p: &mut Painter, ui: &mut Ui, rect: Rect, label: &str) -> bool {
 }
 
 /// A heading over a group of rows; returns where they start.
-fn heading(p: &mut Painter, x: f32, y: f32, title: &str) -> f32 {
+pub fn heading(p: &mut Painter, x: f32, y: f32, title: &str) -> f32 {
     p.label(title, theme::LABEL, x, y, p.theme.text);
     y + 30.0
 }
 
 /// A control of `width` right-aligned in `row`.
-fn control(row: Rect, width: f32) -> Rect {
+pub fn control(row: Rect, width: f32) -> Rect {
     Rect::new(row.right() - 12.0 - width, row.y + (row.h - 32.0) * 0.5, width, 32.0)
 }
 

@@ -543,6 +543,12 @@ impl StoredMessage {
         self.role == Role::User && !self.failed
     }
 
+    /// A reply the model wrote (not an error note or a summary).
+    #[must_use]
+    pub fn is_reply(&self) -> bool {
+        self.role == Role::Assistant && !self.failed && !self.compaction
+    }
+
     /// What this message and the replies swiped away under it cost, in USD.
     #[must_use]
     pub fn total_cost(&self) -> f64 {
@@ -572,7 +578,7 @@ pub struct SearchHit {
 }
 
 /// Whether `value` is its type's default, so it is left out of the file.
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 

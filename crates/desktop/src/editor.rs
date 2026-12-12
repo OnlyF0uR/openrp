@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use crate::font::{is_emoji_joiner, is_regional_indicator};
+
 /// An editable string with a caret and an optional selection.
 #[derive(Debug, Clone, Default)]
 pub struct Editor {
@@ -27,6 +29,14 @@ impl Editor {
     #[must_use]
     pub fn restricted(max_chars: usize, filter: fn(char) -> bool) -> Self {
         Self { max_chars: Some(max_chars), filter: Some(filter), ..Self::default() }
+    }
+
+    /// An unrestricted editor holding `text`, the caret at its end.
+    #[must_use]
+    pub fn holding(text: &str) -> Self {
+        let mut editor = Self::default();
+        editor.insert(text);
+        editor
     }
 
     /// Whether typing `c` would insert it.
@@ -68,13 +78,16 @@ impl Editor {
 
     /// Marks the position `at` (snapped to a char boundary), or clears the mark.
     pub fn set_mark(&mut self, at: Option<usize>) {
-        self.mark = at.map(|mut at| {
-            at = at.min(self.text.len());
-            while !self.text.is_char_boundary(at) {
-                at -= 1;
-            }
-            at
-        });
+        self.mark = at.map(|at| self.floor(at));
+    }
+
+    /// `at`, moved back to the end of the text or the char boundary before it.
+    fn floor(&self, at: usize) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
     }
 
     /// Empties the editor (clearing the mark) and returns what it held.
@@ -165,10 +178,7 @@ impl Editor {
     /// Places the caret at `byte` (snapped to a char boundary), extending the
     /// selection when `select` is set.
     pub fn set_cursor(&mut self, byte: usize, select: bool) {
-        let mut byte = byte.min(self.text.len());
-        while !self.text.is_char_boundary(byte) {
-            byte -= 1;
-        }
+        let byte = self.floor(byte);
         self.cursor = byte;
         if !select {
             self.anchor = byte;
@@ -246,14 +256,13 @@ fn cluster_end(text: &str, i: usize) -> usize {
     let Some((_, first)) = chars.next() else {
         return i;
     };
-    let regional = |c: char| matches!(c as u32, 0x1F1E6..=0x1F1FF);
     let mut end = i + first.len_utf8();
     let mut prev = first;
     while let Some(&(j, c)) = chars.peek() {
-        let joins = crate::font::is_emoji_joiner(c)
+        let joins = is_emoji_joiner(c)
             || is_combining(c)
             || prev == '\u{200D}'
-            || (regional(prev) && regional(c) && j == i + first.len_utf8());
+            || (is_regional_indicator(prev) && is_regional_indicator(c) && j == i + first.len_utf8());
         if !joins {
             break;
         }

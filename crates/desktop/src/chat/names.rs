@@ -103,17 +103,18 @@ pub enum Who {
     Player,
 }
 
+/// Every name and former name of the cast and the player.
+fn all_names<'a>(cast: &'a [CastMember], player: Option<&'a Player>) -> impl Iterator<Item = &'a String> {
+    let people = cast.iter().map(|m| (&m.name, &m.aliases)).chain(player.map(|p| (&p.name, &p.aliases)));
+    people.flat_map(|(own, aliases)| std::iter::once(own).chain(aliases))
+}
+
 /// Whom `name` means in a story with this `cast` and `player`, if anyone
 /// (see the module docs for how).
 #[must_use]
 pub fn resolve(cast: &[CastMember], player: Option<&Player>, name: &str) -> Option<Who> {
     find(cast, player, name).or_else(|| {
-        let known = |c: char| {
-            let names = cast.iter().map(|m| (&m.name, &m.aliases)).chain(player.map(|p| (&p.name, &p.aliases)));
-            names
-                .flat_map(|(own, aliases)| std::iter::once(own).chain(aliases))
-                .any(|n| n.chars().any(|k| same_script(c, k)))
-        };
+        let known = |c: char| all_names(cast, player).any(|n| n.chars().any(|k| same_script(c, k)));
         let kept: String = name.chars().filter(|&c| !c.is_alphanumeric() || known(c)).collect();
         // Only a name of mixed scripts loses letters: one written wholly in
         // another script is someone else's name, not a glitch.
@@ -300,11 +301,7 @@ const TITLES: &[&str] = &[
 /// story, however many: a name that could be theirs is never someone new.
 fn named(cast: &[CastMember], player: Option<&Player>, word: &str) -> bool {
     let word = fold(word);
-    let names = cast.iter().map(|m| (&m.name, &m.aliases)).chain(player.map(|p| (&p.name, &p.aliases)));
-    !word.is_empty()
-        && names
-            .flat_map(|(own, aliases)| std::iter::once(own).chain(aliases))
-            .any(|n| words(&fold(n)).contains(&word.as_str()))
+    !word.is_empty() && all_names(cast, player).any(|n| words(&fold(n)).contains(&word.as_str()))
 }
 
 /// `word` without a possessive ending: "Lyra's" is Lyra.

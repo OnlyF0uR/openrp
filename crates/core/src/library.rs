@@ -60,7 +60,7 @@ pub struct World {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Starred: listed first.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub favorite: bool,
     /// Places, factions, history: read by the model when the story mentions them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -106,7 +106,7 @@ pub struct Character {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Starred: listed first.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub favorite: bool,
     /// What they know about: read by the model when the story mentions it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -144,7 +144,7 @@ pub struct Persona {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Starred: listed first, and filled in when a story asks who the user is.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub favorite: bool,
     /// Creation time, seconds since the Unix epoch.
     pub created: u64,
@@ -175,7 +175,7 @@ pub struct LoreEntry {
     /// What the model reads.
     pub content: String,
     /// Always read, whatever is said.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub constant: bool,
 }
 
@@ -209,12 +209,6 @@ fn whole_word(text: &str, start: usize, end: usize) -> bool {
     let after = &text[end..];
     !found.chars().next_back().is_some_and(word)
         || ["", "s", "es", "'s"].iter().any(|ending| after.strip_prefix(ending).is_some_and(|rest| !joined(rest)))
-}
-
-/// For `skip_serializing_if`.
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
-fn is_false(value: &bool) -> bool {
-    !*value
 }
 
 impl World {

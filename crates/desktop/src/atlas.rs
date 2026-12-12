@@ -75,7 +75,7 @@ impl Shelves {
         if w > self.size || h > self.size || self.rows.len() >= usize::from(NO_SHELF) {
             return None;
         }
-        let bucket = h.div_ceil(BUCKET).max(1) * BUCKET;
+        let bucket = h.max(1).next_multiple_of(BUCKET);
         let fits = |s: &Shelf| s.h == bucket && s.x + w <= self.size;
         let (index, evicted) = if let Some(index) = self.rows.iter().position(fits) {
             (index, None)

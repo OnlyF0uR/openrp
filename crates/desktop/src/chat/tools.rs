@@ -640,6 +640,12 @@ fn messages(args: &Value) -> impl Iterator<Item = &Value> {
     args.get("messages").or_else(|| args.get("lines")).and_then(Value::as_array).into_iter().flatten()
 }
 
+/// [`messages`], to change them.
+fn messages_mut(args: &mut Value) -> Option<&mut Vec<Value>> {
+    let key = if args.get("messages").is_some() { "messages" } else { "lines" };
+    args.get_mut(key).and_then(Value::as_array_mut)
+}
+
 /// The names a `speak` call's messages are spoken by.
 fn speakers(args: &Value) -> impl Iterator<Item = &str> {
     messages(args).filter_map(|l| l.get("character").and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty())
@@ -656,8 +662,7 @@ pub fn plays_user(cast: &[CastMember], player: Option<&Player>, name: &str) -> b
 /// character stands: they are the user's alone to write, and what follows
 /// answers something they never said or did. Returns whether it cut.
 fn cut_at_user(args: &mut Value, cast: &[CastMember], player: Option<&Player>) -> bool {
-    let key = if args.get("messages").is_some() { "messages" } else { "lines" };
-    let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) else {
+    let Some(list) = messages_mut(args) else {
         return false;
     };
     let by_user =
@@ -720,8 +725,7 @@ pub fn drop_garbled(call: &mut ToolCall, scripts: &Scripts) -> Option<String> {
         args["scene"] = Value::String(String::new());
         dropped.push("the scene was not set");
     }
-    let key = if args.get("messages").is_some() { "messages" } else { "lines" };
-    if let Some(list) = args.get_mut(key).and_then(Value::as_array_mut) {
+    if let Some(list) = messages_mut(&mut args) {
         let before = list.len();
         let readable = |m: &Value| {
             !["text", "action"].iter().any(|k| m.get(k).and_then(Value::as_str).is_some_and(|t| scripts.garbled(t)))

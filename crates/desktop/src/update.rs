@@ -10,13 +10,12 @@ use openrp_core::update::{DOWNLOADS, Job, Release, Report, Staged};
 
 use crate::app::Action;
 use crate::paint::{Painter, Rect};
+use crate::settings::{ROW_H, control, heading};
 use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, icon, row};
 
 /// Every release, with what it changed.
 const RELEASES: &str = "https://github.com/OnlyF0uR/openrp/releases";
-/// Height of a row.
-const ROW_H: f32 = 58.0;
 
 /// How far updating has come since the app started.
 #[derive(Debug, Default)]
@@ -103,7 +102,6 @@ pub fn draw(
 
     y = heading(p, x, y, "Updates");
     let line = Rect::new(x, y, width, ROW_H);
-    let at = |width: f32| Rect::new(line.right() - 12.0 - width, line.y + 13.0, width, 32.0);
     let room = match updater {
         Updater::Failed(_) => 262.0,
         Updater::Restarting => 0.0,
@@ -115,13 +113,13 @@ pub fn draw(
     match &*updater {
         Updater::Idle | Updater::Newest | Updater::Checking => {
             let idle = !matches!(updater, Updater::Checking);
-            if button(p, ui, at(160.0), "Check for updates", ButtonStyle::Secondary, idle) {
+            if button(p, ui, control(line, 160.0), "Check for updates", ButtonStyle::Secondary, idle) {
                 actions.push(Action::Update(Job::Check));
                 next = Some(Updater::Checking);
             }
         }
         Updater::Available(release) => {
-            if button(p, ui, at(100.0), "Update", ButtonStyle::Primary, true) {
+            if button(p, ui, control(line, 100.0), "Update", ButtonStyle::Primary, true) {
                 actions.push(Action::Update(Job::Download(release.clone())));
                 next = Some(Updater::Downloading { release: release.clone(), done: 0, size: 1 });
             }
@@ -133,14 +131,14 @@ pub fn draw(
             p.rect(Rect::new(track.x, track.y, (track.w * part).max(6.0), track.h), t.accent, 3.0);
         }
         Updater::Ready(staged) => {
-            if button(p, ui, at(160.0), "Restart to update", ButtonStyle::Primary, true) {
+            if button(p, ui, control(line, 160.0), "Restart to update", ButtonStyle::Primary, true) {
                 actions.push(Action::InstallUpdate(staged.clone()));
                 next = Some(Updater::Restarting);
             }
         }
         Updater::Restarting => {}
         Updater::Failed(_) => {
-            if button(p, ui, at(100.0), "Try again", ButtonStyle::Secondary, true) {
+            if button(p, ui, control(line, 100.0), "Try again", ButtonStyle::Secondary, true) {
                 actions.push(Action::Update(Job::Check));
                 next = Some(Updater::Checking);
             }
@@ -167,7 +165,7 @@ pub fn draw(
 
     let line = Rect::new(x, y, width, ROW_H);
     row(p, line, icon::SCROLL, "What's new", "Every release, and what it changed.", 116.0);
-    if button(p, ui, at_row(line, 100.0), "Open", ButtonStyle::Secondary, true) {
+    if button(p, ui, control(line, 100.0), "Open", ButtonStyle::Secondary, true) {
         actions.push(Action::OpenLink(RELEASES.into()));
     }
     y = line.bottom() + 14.0;
@@ -177,17 +175,6 @@ pub fn draw(
         "Updates are signed, and checked before they are installed. OpenRP replaces itself where it runs, \
          so a copy you unpacked anywhere updates too; your stories in ~/.openrp are never touched.",
     )
-}
-
-/// A heading over a group of rows; returns where they start.
-fn heading(p: &mut Painter, x: f32, y: f32, title: &str) -> f32 {
-    p.label(title, theme::LABEL, x, y, p.theme.text);
-    y + 30.0
-}
-
-/// A control of `width` right-aligned in `line`.
-fn at_row(line: Rect, width: f32) -> Rect {
-    Rect::new(line.right() - 12.0 - width, line.y + (line.h - 32.0) * 0.5, width, 32.0)
 }
 
 /// Small faint text wrapped to `w`; returns where it ends.

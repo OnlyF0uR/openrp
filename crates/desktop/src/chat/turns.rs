@@ -73,18 +73,15 @@ pub(super) fn anchor(entries: &[Entry], turn: &Range<usize>) -> usize {
     turn.clone().rev().find(|&i| !entries[i].message.compaction).unwrap_or(turn.start)
 }
 
-/// Whether a reply can be edited: model output, shown, not a summary.
-fn editable(entry: &Entry) -> bool {
-    let message = &entry.message;
-    message.role == Role::Assistant
-        && !message.failed
-        && !message.compaction
-        && (!message.content.is_empty() || !message.tool_calls.is_empty())
+/// Whether `message` is a reply the user saw, so one to edit or to swipe
+/// back to: model output, shown, not a summary.
+fn shown_reply(message: &StoredMessage) -> bool {
+    message.is_reply() && (!message.content.is_empty() || !message.tool_calls.is_empty())
 }
 
 /// Whether the turn has replies to edit.
 pub(super) fn has_editable(entries: &[Entry], turn: &Range<usize>) -> bool {
-    entries[turn.clone()].iter().any(editable)
+    entries[turn.clone()].iter().any(|e| shown_reply(&e.message))
 }
 
 impl Conversation {
@@ -139,13 +136,6 @@ impl Conversation {
     }
 }
 
-/// Whether `replies` showed the user anything worth swiping back to.
-fn worth_keeping(replies: &[StoredMessage]) -> bool {
-    replies.iter().any(|m| {
-        m.role == Role::Assistant && !m.failed && !m.compaction && (!m.content.is_empty() || !m.tool_calls.is_empty())
-    })
-}
-
 impl Chat {
     /// Makes the replies of the turn holding entry `index` editable.
     pub(super) fn edit_turn(&mut self, index: usize) {
@@ -158,7 +148,7 @@ impl Chat {
         let partner = conversation.chat_partner().map(|m| m.name.clone());
         let turn = turn(&conversation.entries, index);
         let mut slots = Vec::new();
-        for entry in conversation.entries[turn].iter_mut().filter(|e| editable(e)) {
+        for entry in conversation.entries[turn].iter_mut().filter(|e| shown_reply(&e.message)) {
             entry.refresh_display(false, (story, partner.as_deref(), &|_| false));
             if entry.parts.is_empty() {
                 if !entry.display.is_empty() {
@@ -259,7 +249,7 @@ impl Chat {
             conversation.reviewed = prompts.saturating_sub(1);
         }
         let old: Vec<StoredMessage> = conversation.entries.drain(replies).map(|e| e.message).collect();
-        let keep = worth_keeping(&old);
+        let keep = old.iter().any(shown_reply);
         if !keep {
             // A failure is billed with the reply that replaces it.
             conversation.carried_cost += old.iter().map(StoredMessage::total_cost).sum::<f64>();
@@ -292,7 +282,7 @@ impl Chat {
         let old: Vec<StoredMessage> = conversation.entries.drain(replies).map(|e| e.message).collect();
         let mut all = std::mem::take(&mut conversation.entries[prompt].message.swipes);
         // The reply shown goes back among the others, unless it only failed.
-        let target = if worth_keeping(&old) {
+        let target = if old.iter().any(shown_reply) {
             all.insert(shown, old);
             target
         } else {

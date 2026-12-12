@@ -20,9 +20,9 @@
 use openrp_core::{CastMember, Mode, Player, Role, StoredMessage, macros};
 use winit::window::CursorIcon;
 
-use super::{Chat, Entry, Load, Menu, MenuItem, Page, tools};
+use super::{Chat, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
-use crate::library::{Kind, Record, portrait};
+use crate::library::{Kind, Record, first_line, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::Style;
 use crate::theme;
@@ -205,7 +205,7 @@ impl Chat {
     /// Library characters that can still join the open story, favourites
     /// first.
     pub(super) fn cast_choices(&self) -> Vec<&Record> {
-        let Some(conversation) = self.conversations.iter().find(|c| c.id == self.current) else { return Vec::new() };
+        let Some(conversation) = self.open_conversation() else { return Vec::new() };
         let cast = |id: &str| conversation.cast.iter().any(|m| m.id == id);
         let mut choices: Vec<&Record> = self.library.list(Kind::Character).iter().filter(|c| !cast(&c.id)).collect();
         choices.sort_by_key(|c| !c.favorite);
@@ -283,9 +283,7 @@ impl Chat {
     fn change_cast(&mut self, actions: &mut Vec<Action>, change: impl FnOnce(&mut Vec<CastMember>)) {
         let conversation = self.current();
         change(&mut conversation.cast);
-        if !conversation.is_fresh() && conversation.load == super::Load::Loaded {
-            actions.push(Action::SaveSession(conversation.to_session()));
-        }
+        conversation.save(actions);
     }
 
     /// Where the cast panel goes in `area` (the window right of the
@@ -294,7 +292,7 @@ impl Chat {
     /// its header. It shows for a story once read, when the user opened it,
     /// or by itself when docked.
     pub(super) fn cast_panel(&self, area: Rect) -> Option<(Rect, bool)> {
-        let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
+        let conversation = self.open_conversation()?;
         if !conversation.is_story() || conversation.load != Load::Loaded {
             return None;
         }
@@ -327,7 +325,7 @@ impl Chat {
         (bar, right): (Rect, f32),
         open: bool,
     ) -> Option<(Rect, bool)> {
-        let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
+        let conversation = self.open_conversation()?;
         if !conversation.is_story() || conversation.load != Load::Loaded {
             return None;
         }
@@ -439,9 +437,7 @@ impl Chat {
         y = card.bottom() + 10.0;
 
         // What the story remembers, and how the user directs it.
-        let updating = if reviewing { " …" } else { "" };
-        let memory_label =
-            if memories == 0 { format!("Memories{updating}") } else { format!("Memories · {memories}{updating}") };
+        let memory_label = memories_label(memories, reviewing);
         let half = ((content_w - 8.0) * 0.5).floor();
         // Always drawn enabled; only a click inside the panel's body counts.
         let open_memories =
@@ -511,8 +507,7 @@ impl Chat {
                 let dots = Rect::new(row.right() - 34.0, row.y + (MEMBER_H - 26.0) * 0.5, 26.0, 26.0);
                 let controls = hovered || menu_open;
                 let text_right = if controls { dots.x - 6.0 } else { row.right() - 8.0 };
-                let summary =
-                    member.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("No description yet");
+                let summary = first_line(&member.description).unwrap_or("No description yet");
                 let path = self.library.portrait_path(&member.portrait);
                 person(p, row, (&member.name, &member.color, path.as_deref(), summary), (here, text_right));
                 if controls {
@@ -545,8 +540,7 @@ impl Chat {
         p.gradient(Rect::new(body.x, footer.y - 24.0, body.w, 24.0), fade(t.panel, 0.0), t.panel, 0.0);
         let add = Rect::new(x, footer.bottom() - pad - 36.0, content_w, 36.0);
         if button(p, ui, add, "+  Add characters", ButtonStyle::Secondary, true) {
-            self.menu = if self.menu == Some(Menu::CastLibrary) { None } else { Some(Menu::CastLibrary) };
-            self.menu_scroll = 0.0;
+            self.toggle_menu(Menu::CastLibrary);
         }
 
         if edit_scene {
@@ -561,8 +555,7 @@ impl Chat {
             match click {
                 RowClick::Move => self.change_cast(actions, |cast| cast[index].present = !cast[index].present),
                 RowClick::Menu(dots) => {
-                    self.menu = if self.menu == Some(Menu::Member(index)) { None } else { Some(Menu::Member(index)) };
-                    self.menu_scroll = 0.0;
+                    self.toggle_menu(Menu::Member(index));
                     // Anchored at once, so its first click counts as inside it.
                     anchor = Some(dots);
                 }

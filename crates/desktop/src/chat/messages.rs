@@ -201,9 +201,7 @@ impl Entry {
     fn silent(&self, live: bool, view: ReasoningView) -> bool {
         let message = &self.message;
         !live
-            && message.role == Role::Assistant
-            && !message.failed
-            && !message.compaction
+            && message.is_reply()
             && self.display.trim().is_empty()
             && self.parts.is_empty()
             && !self.reasoning_row(false, view)
@@ -215,17 +213,16 @@ impl Entry {
 /// step. A story's reply can take several requests (tool rounds); they read
 /// as one reply, with one caption.
 fn reply_ends(entries: &[Entry]) -> Vec<Option<usize>> {
-    let step = |e: &Entry| e.message.role == Role::Assistant && !e.message.failed && !e.message.compaction;
     let mut ends = vec![None; entries.len()];
     let mut start = 0;
     for (index, entry) in entries.iter().enumerate() {
-        if !step(entry) {
+        if !entry.message.is_reply() {
             continue;
         }
-        if index == 0 || !step(&entries[index - 1]) {
+        if index == 0 || !entries[index - 1].message.is_reply() {
             start = index;
         }
-        if entries.get(index + 1).is_none_or(|next| !step(next)) {
+        if entries.get(index + 1).is_none_or(|next| !next.message.is_reply()) {
             ends[index] = Some(start);
         }
     }

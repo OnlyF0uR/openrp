@@ -38,7 +38,7 @@ use crate::settings::Provider;
 use crate::text::{Fonts, GlyphAtlas};
 use crate::theme::{Palette, Scheme};
 use crate::titlebar::{self, Command, Grab};
-use crate::ui::{Ui, copy};
+use crate::ui::{Ui, copy, primary};
 
 /// Length of the cross-fade when the colour scheme changes.
 const THEME_FADE_SECS: f32 = 0.25;
@@ -708,9 +708,9 @@ impl App {
                 self.ui.scroll_x -= dx;
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
-                let primary =
-                    if cfg!(target_os = "macos") { self.ui.mods.super_key() } else { self.ui.mods.control_key() };
-                if primary && let Some(zoom) = zoomed(self.zoom, &event.logical_key) {
+                if primary(self.ui.mods)
+                    && let Some(zoom) = zoomed(self.zoom, &event.logical_key)
+                {
                     if zoom != self.zoom {
                         self.zoom = zoom;
                         // Resent next frame at the new zoom.

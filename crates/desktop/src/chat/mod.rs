@@ -42,13 +42,13 @@ use winit::window::CursorIcon;
 use crate::app::Action;
 use crate::doc::Doc;
 use crate::editor::Editor;
-use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story};
+use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, first_line};
 use crate::paint::{Painter, Rect, fade};
 use crate::settings::{Provider, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
 use crate::theme::{self, Scheme};
-use crate::ui::{Ui, copy, edit_key, id, move_line};
+use crate::ui::{Ui, copy, edit_key, id, move_line, primary};
 
 use composer::Command;
 pub use dialog::GenerateJob;
@@ -333,7 +333,7 @@ impl Entry {
             return;
         }
         self.display_key = key;
-        let reply = self.message.role == Role::Assistant && !self.message.failed && !self.message.compaction;
+        let reply = self.message.is_reply();
         self.parts = if let Some(partner) = partner.filter(|_| reply) {
             let said = tools::chat_text(&self.message.content, partner, None);
             if said.is_empty() {
@@ -345,7 +345,7 @@ impl Entry {
             tools::parts(self.streaming_calls.iter().map(|c| (c.name.as_str(), c.arguments.as_str())), user)
         } else if !self.message.tool_calls.is_empty() {
             tools::reply_parts(&self.message)
-        } else if story && self.message.role == Role::Assistant && !self.message.failed && !self.message.compaction {
+        } else if story && reply {
             tools::parse(&self.message.content)
         } else {
             Vec::new()
@@ -516,6 +516,14 @@ impl Conversation {
         self.load == Load::Loaded && self.entries.is_empty() && self.player.is_none()
     }
 
+    /// Asks to save it, once it has begun and been read: before that there
+    /// is no file to write, or one that would be saved over unread.
+    fn save(&self, actions: &mut Vec<Action>) {
+        if !self.is_fresh() && self.load == Load::Loaded {
+            actions.push(Action::SaveSession(self.to_session()));
+        }
+    }
+
     /// Snapshot for saving; the empty placeholder of a pending reply is skipped.
     fn to_session(&self) -> Session {
         debug_assert_eq!(self.load, Load::Loaded, "saving would drop unloaded messages");
@@ -653,7 +661,7 @@ impl MenuItem {
     fn record(record: &Record) -> Self {
         let tags = record.tags.join(", ");
         let detail = if record.comment.is_empty() { tags.as_str() } else { record.comment.as_str() };
-        let summary = record.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let summary = first_line(&record.description).unwrap_or_default();
         Self {
             image: record.portrait.clone(),
             search: format!("{} {tags} {summary}", record.comment),
@@ -933,6 +941,23 @@ impl Chat {
         self.conversations.iter_mut().find(|c| c.id == current).expect("the current conversation always exists")
     }
 
+    /// The conversation shown, to read from.
+    fn open_conversation(&self) -> Option<&Conversation> {
+        self.conversations.iter().find(|c| c.id == self.current)
+    }
+
+    /// Lists `session` first, as read, and saves it: how a copy or an
+    /// imported story joins the others. Returns its conversation.
+    fn adopt(&mut self, session: Session, actions: &mut Vec<Action>) -> u64 {
+        let id = self.next_id();
+        let mut conversation = Conversation::from_summary(id, session.summary());
+        conversation.load = Load::Loading;
+        self.conversations.insert(0, conversation);
+        self.session_loaded(id, Ok(session.clone()), actions);
+        actions.push(Action::SaveSession(session));
+        id
+    }
+
     fn find(&mut self, id: u64) -> Option<&mut Conversation> {
         self.conversations.iter_mut().find(|c| c.id == id)
     }
@@ -1092,18 +1117,10 @@ impl Chat {
             session.player.iter_mut().for_each(|p| p.aliases.clear());
             session.cast.iter_mut().for_each(|m| m.aliases.clear());
         } else {
-            if !session.title.is_empty() {
-                session.title.push_str(" (copy)");
-            }
-            session.messages.iter_mut().for_each(unbilled);
+            as_copy(&mut session);
         }
-        let copy = self.next_id();
-        let mut conversation = Conversation::from_summary(copy, session.summary());
-        conversation.load = Load::Loading;
-        self.conversations.insert(0, conversation);
-        self.session_loaded(copy, Ok(session.clone()), actions);
+        let copy = self.adopt(session, actions);
         self.select(copy);
-        actions.push(Action::SaveSession(session));
         if frame {
             self.greet(actions);
         }
@@ -1161,20 +1178,11 @@ impl Chat {
             }
             if self.conversations.iter().any(|c| c.session_id == session.id) {
                 session.id = new_id();
-                if !session.title.is_empty() {
-                    session.title.push_str(" (copy)");
-                }
-                session.messages.iter_mut().for_each(unbilled);
+                as_copy(&mut session);
             }
             // Listed first, as the story last touched.
             session.updated = unix_now();
-            let id = self.next_id();
-            let mut conversation = Conversation::from_summary(id, session.summary());
-            conversation.load = Load::Loading;
-            self.conversations.insert(0, conversation);
-            self.session_loaded(id, Ok(session.clone()), actions);
-            actions.push(Action::SaveSession(session));
-            opened = Some(id);
+            opened = Some(self.adopt(session, actions));
         }
         if let Some(id) = opened {
             self.select(id);
@@ -1433,7 +1441,7 @@ impl Chat {
         if from == to {
             return None;
         }
-        let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
+        let conversation = self.open_conversation()?;
         let mut out = String::new();
         for (index, entry) in conversation.entries.iter().enumerate().take(to.0 + 1).skip(from.0) {
             let first = u8::from(!entry.reasoning_shown(self.reasoning_view));
@@ -1557,9 +1565,7 @@ impl Chat {
                 let reasoning = self.story_model(self.current).1;
                 self.set_story_model(model, reasoning, actions);
                 let conversation = self.current();
-                if !conversation.is_fresh() && conversation.load == Load::Loaded {
-                    actions.push(Action::SaveSession(conversation.to_session()));
-                }
+                conversation.save(actions);
             }
         }
     }
@@ -1572,7 +1578,7 @@ impl Chat {
         cb: &mut Option<Clipboard>,
         actions: &mut Vec<Action>,
     ) {
-        let primary = if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() };
+        let primary = primary(mods);
         if let Some(spotlight) = &mut self.spotlight {
             match spotlight.key(event, mods, cb) {
                 Outcome::Pick(pick) => self.apply_pick(pick, actions),
@@ -1729,9 +1735,9 @@ impl Chat {
                     Some(LibraryEvent::Chat(character)) => self.chat_with(&character, false, actions),
                     Some(LibraryEvent::PlayCharacter(id, anchor)) => {
                         self.play_character = id;
-                        self.open_library_menu(Menu::PlayIn, anchor);
+                        self.toggle_menu_at(Menu::PlayIn, anchor);
                     }
-                    Some(LibraryEvent::FormMenu(anchor)) => self.open_library_menu(Menu::Record, anchor),
+                    Some(LibraryEvent::FormMenu(anchor)) => self.toggle_menu_at(Menu::Record, anchor),
                     Some(LibraryEvent::Open(id)) => self.open(id, actions),
                     Some(LibraryEvent::Generate(idea)) => self.generate_for_library(idea, actions),
                     None => {}
@@ -1783,8 +1789,7 @@ impl Chat {
             let (anchor, left) =
                 self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, busy, actions);
             if let Some(anchor) = anchor {
-                self.menu = if self.menu == Some(Menu::UtilityModel) { None } else { Some(Menu::UtilityModel) };
-                self.menu_scroll = 0.0;
+                self.toggle_menu(Menu::UtilityModel);
                 self.utility_anchor = anchor;
             } else if left && settings_were_open && self.menu.is_none() {
                 self.settings_open = false;
@@ -1842,10 +1847,16 @@ impl Chat {
         }
     }
 
-    /// Toggles `menu`, opened from the library page below `anchor`.
-    fn open_library_menu(&mut self, menu: Menu, anchor: Rect) {
+    /// Opens `menu` at the top of its list, or closes it when it is open.
+    fn toggle_menu(&mut self, menu: Menu) {
         self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
         self.menu_scroll = 0.0;
+    }
+
+    /// Toggles `menu`, which opens below `anchor` (a button of a library
+    /// page or of a dialog).
+    fn toggle_menu_at(&mut self, menu: Menu, anchor: Rect) {
+        self.toggle_menu(menu);
         self.menu_anchor = anchor;
     }
 
@@ -2012,9 +2023,7 @@ impl Chat {
             return;
         }
         conversation.title = title;
-        if !conversation.is_fresh() && conversation.load == Load::Loaded {
-            actions.push(Action::SaveSession(conversation.to_session()));
-        }
+        conversation.save(actions);
     }
 
     /// Column holding messages and the composer inside `main`.
@@ -2053,6 +2062,21 @@ fn frame(p: &mut Painter, canvas: Rect) {
     }
 }
 
+/// What the button that opens a story's memories says: how many there
+/// are, and `…` while a review goes over them.
+fn memories_label(count: usize, reviewing: bool) -> String {
+    let updating = if reviewing { " …" } else { "" };
+    if count == 0 { format!("Memories{updating}") } else { format!("Memories · {count}{updating}") }
+}
+
+/// Marks `session` as a copy of a story kept here: named so, and unbilled.
+fn as_copy(session: &mut Session) {
+    if !session.title.is_empty() {
+        session.title.push_str(" (copy)");
+    }
+    session.messages.iter_mut().for_each(unbilled);
+}
+
 /// Clears what `message` and the replies swiped away under it cost: a
 /// copy of a story was paid for once, with the original.
 fn unbilled(message: &mut StoredMessage) {
@@ -2063,6 +2087,11 @@ fn unbilled(message: &mut StoredMessage) {
 /// Display name of a model id.
 fn model_name<'a>(models: &'a [Model], id: &'a str) -> &'a str {
     models.iter().find(|m| m.id == id && !m.name.is_empty()).map_or(id, |m| m.name.as_str())
+}
+
+/// What `usage` cost on the model `id`: nothing when it is not listed.
+fn cost_of(models: &[Model], id: &str, usage: Usage) -> f64 {
+    models.iter().find(|m| m.id == id).map_or(0.0, |m| m.cost(usage))
 }
 
 /// A model's prices, e.g. `$2 / $10`; empty when the server sent none.

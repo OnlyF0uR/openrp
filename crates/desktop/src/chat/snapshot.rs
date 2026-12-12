@@ -33,8 +33,9 @@ fn snapshots() {
     let Some(dir) = std::env::var_os("OPENRP_SNAPSHOTS").map(PathBuf::from) else { return };
     let Some(mut gpu) = Offscreen::new() else { return };
     std::fs::create_dir_all(&dir).expect("snapshot folder");
-    let (w, h) = (96, 60);
-    write_png(&dir.join("world.png"), (w, h), &dusk(w, h));
+    // A dusk sky, violet above and amber at the horizon: a world's picture.
+    let dusk = gradient((96, 60), [58.0, 42.0, 110.0], [236.0, 146.0, 72.0]);
+    write_png(&dir.join("world.png"), (96, 60), &dusk);
     for (name, top, bottom) in PEOPLE {
         write_png(&dir.join(format!("{name}.png")), (60, 80), &gradient((60, 80), top, bottom));
     }
@@ -368,20 +369,6 @@ fn gradient((w, h): (u32, u32), top: [f32; 3], bottom: [f32; 3]) -> Vec<u8> {
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let t = y as f32 / h as f32;
-        for _ in 0..w {
-            pixels.extend(top.iter().zip(bottom).map(|(a, b)| (a + (b - a) * t) as u8));
-            pixels.push(255);
-        }
-    }
-    pixels
-}
-
-/// A dusk sky, violet above and amber at the horizon: a world's picture.
-fn dusk(w: u32, h: u32) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        let t = y as f32 / h as f32;
-        let (top, bottom) = ([58.0, 42.0, 110.0], [236.0, 146.0, 72.0]);
         for _ in 0..w {
             pixels.extend(top.iter().zip(bottom).map(|(a, b)| (a + (b - a) * t) as u8));
             pixels.push(255);

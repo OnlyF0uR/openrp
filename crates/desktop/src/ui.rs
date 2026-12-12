@@ -477,13 +477,20 @@ pub fn move_line(editor: &mut Editor, layout: &TextLayout, up: bool, select: boo
     editor.set_cursor(byte, select);
 }
 
+/// Whether the modifier of the platform's shortcuts is held: Cmd on macOS,
+/// Ctrl elsewhere.
+#[must_use]
+pub fn primary(mods: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() }
+}
+
 /// Applies standard text-editing keys to `editor`. Returns `false` when the
 /// key is not an editing key, so the caller may handle it.
 ///
 /// Enter is never handled here; callers decide between submit and newline.
 pub fn edit_key(editor: &mut Editor, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> bool {
     let mac = cfg!(target_os = "macos");
-    let primary = if mac { mods.super_key() } else { mods.control_key() };
+    let primary = primary(mods);
     let word = if mac { mods.alt_key() } else { mods.control_key() };
     let shift = mods.shift_key();
     match &event.logical_key {

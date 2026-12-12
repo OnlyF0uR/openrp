@@ -47,7 +47,7 @@ use crate::image::Lookup;
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::{Align, FontId, Style};
 use crate::theme;
-use crate::ui::{ButtonStyle, Ui, button, chevron, id};
+use crate::ui::{ButtonStyle, Ui, button, chevron, id, primary};
 
 /// Widest the page's column gets.
 const CONTENT_WIDTH: f32 = 680.0;
@@ -394,18 +394,17 @@ impl Record {
     }
 }
 
+/// The first line of `text` that says anything, trimmed: what a card shows
+/// of a description.
+#[must_use]
+pub fn first_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
 /// A name field limited to one line of [`NAME_LIMIT`] chars.
 #[must_use]
 pub fn name_editor(text: &str) -> Editor {
     let mut editor = Editor::restricted(NAME_LIMIT, |c| !c.is_control());
-    editor.insert(text);
-    editor
-}
-
-/// A multi-line field holding `text`.
-#[must_use]
-pub fn text_editor(text: &str) -> Editor {
-    let mut editor = Editor::default();
     editor.insert(text);
     editor
 }
@@ -489,17 +488,17 @@ impl Form {
                 name_editor(&record.name),
                 list_editor(&record.tags),
                 comment_editor(&record.comment),
-                text_editor(&record.description),
-                text_editor(&record.examples),
+                Editor::holding(&record.description),
+                Editor::holding(&record.examples),
             ],
             [false, true, true, true, true],
         );
         for greeting in &record.greetings {
-            fields.insert_field(fields.count(), text_editor(greeting));
+            fields.push(greeting);
         }
         for entry in &record.lore {
             fields.insert_field(fields.count(), list_editor(&entry.keys));
-            fields.insert_field(fields.count(), text_editor(&entry.content));
+            fields.push(&entry.content);
         }
         fields.focus(NAME);
         let mut form = Self {
@@ -602,7 +601,7 @@ impl Form {
 
     /// Adds an empty greeting, focused, and shows it.
     fn add_greeting(&mut self) {
-        self.fields.insert_field(Self::greeting(self.greetings), text_editor(""));
+        self.fields.insert_field(Self::greeting(self.greetings), Editor::default());
         self.greetings += 1;
         self.show(Section::Greetings);
     }
@@ -613,7 +612,7 @@ impl Form {
         for entry in entries {
             let at = self.lore_keys(self.constant.len());
             self.fields.insert_field(at, list_editor(&entry.keys));
-            self.fields.insert_field(at + 1, text_editor(&entry.content));
+            self.fields.insert_field(at + 1, Editor::holding(&entry.content));
             self.constant.push(entry.constant);
         }
         self.fields.focus(first);
@@ -969,7 +968,7 @@ impl LibraryView {
             }
             return self.filter.as_mut().is_some_and(|f| f.key(event, mods, cb));
         };
-        let primary = if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() };
+        let primary = primary(mods);
         let saving = primary && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("s"));
         // An open colour picker takes the keys, but saving still saves.
         if let Some(picker) = form.picker.as_mut().filter(|_| !saving) {
@@ -1287,9 +1286,7 @@ impl LibraryView {
             }
         }
         if create {
-            self.stash();
-            self.form = Some(Form::new(kind, None));
-            self.scroll = 0.0;
+            self.new_form(kind);
             return None;
         }
         if import {
@@ -1314,7 +1311,7 @@ impl LibraryView {
         let layout = filter.layout(p, 0, width);
         let hint = format!("Filter by name, tag, comment or description ({total})");
         filter.draw(0, p, ui, field, layout, &hint, interactive);
-        let narrowed = self.favorites || !self.tags.is_empty() || !filter.text(0).trim().is_empty();
+        let narrowed = self.filtered();
         if narrowed {
             let count = p.layout(&format!("{} of {total}", rows.len()), theme::SMALL, None);
             p.text(
@@ -1412,7 +1409,7 @@ impl LibraryView {
             name.truncate(p.fonts, text_w);
             p.text(&name, band.x + 12.0, band.y + 11.0, t.on_scrim);
             let summary = if record.comment.is_empty() {
-                record.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("No description yet")
+                first_line(&record.description).unwrap_or("No description yet")
             } else {
                 record.comment.as_str()
             };

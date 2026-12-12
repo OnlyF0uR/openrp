@@ -667,12 +667,14 @@ pub fn highlight(language: &str, code: &str) -> Vec<(Range<usize>, Token)> {
             // `-` belongs to CSS/shell names but not to `a-b` arithmetic.
             let len = if lang.kind == Kind::Dashed { len } else { tail[..len].find('-').unwrap_or(len) };
             let word = &tail[..len];
-            let lower = word.to_ascii_lowercase();
             let next = tail[len..].trim_start_matches([' ', '\t']).chars().next();
+            // SQL's words, listed in lower case, are written in any.
             let sql = lang.kind == Kind::Sql;
-            let token = if lang.keywords.contains(&word) || (sql && lang.keywords.contains(&lower.as_str())) {
+            let listed =
+                |words: &[&str]| words.iter().any(|k| if sql { k.eq_ignore_ascii_case(word) } else { *k == word });
+            let token = if listed(lang.keywords) {
                 Some(Token::Keyword)
-            } else if lang.constants.contains(&word) || (sql && lang.constants.contains(&lower.as_str())) {
+            } else if listed(lang.constants) {
                 Some(Token::Number)
             } else if next == Some('(') || (next == Some('!') && lang.kind == Kind::Rust) {
                 Some(Token::Function)

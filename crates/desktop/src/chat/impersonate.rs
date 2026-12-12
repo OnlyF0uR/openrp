@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use openrp_core::{Error, StreamEvent, ToolChoice, Usage};
 
 use super::stream::SendJob;
-use super::{Chat, Load};
+use super::{Chat, Load, cost_of};
 use crate::app::Action;
 
 /// Asks for the user's next message instead of a reply. `{player}` is
@@ -46,7 +46,7 @@ impl Chat {
     /// Whether the open story's next message could be written for the user
     /// now: a story begun, loaded, with nothing on its way.
     pub(super) fn can_impersonate(&self) -> bool {
-        self.conversations.iter().find(|c| c.id == self.current).is_some_and(|c| {
+        self.open_conversation().is_some_and(|c| {
             c.roleplay() && c.player.is_some() && c.load == Load::Loaded && !c.busy() && self.impersonation.is_none()
         })
     }
@@ -71,7 +71,7 @@ impl Chat {
         let (instructions, state) = (self.instructions(current), self.state(current).unwrap_or_default());
         let stream = self.next_id();
         let (model, reasoning) = self.request_model(current);
-        let Some(conversation) = self.conversations.iter().find(|c| c.id == current) else { return };
+        let Some(conversation) = self.open_conversation() else { return };
         let Some(player) = conversation.player.as_ref().map(|p| p.name.clone()) else { return };
         let mut ask = IMPERSONATE.replace("{player}", &player);
         if !draft.is_empty() {
@@ -146,8 +146,7 @@ impl Chat {
     /// whether the server rejected our token.
     pub(super) fn impersonation_ended(&mut self, result: &Result<bool, Error>) -> bool {
         let Some(impersonation) = self.impersonation.take() else { return false };
-        let cost =
-            self.models.iter().find(|m| m.id == impersonation.model).map_or(0.0, |m| m.cost(impersonation.charged));
+        let cost = cost_of(&self.models, &impersonation.model, impersonation.charged);
         if let Some(conversation) = self.find(impersonation.conversation) {
             conversation.carried_cost += cost;
         }

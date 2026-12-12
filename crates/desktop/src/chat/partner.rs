@@ -6,7 +6,7 @@
 
 use winit::window::CursorIcon;
 
-use super::{Chat, Load};
+use super::{Chat, Load, memories_label};
 use crate::app::Action;
 use crate::library::{Kind, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
@@ -40,7 +40,7 @@ pub(super) struct Intro {
 impl Chat {
     /// The open chat's introduction; `None` outside a chat.
     pub(super) fn intro(&self) -> Option<Intro> {
-        let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
+        let conversation = self.open_conversation()?;
         let partner = conversation.chat_partner()?;
         let path = self.library.portrait_path(&partner.portrait);
         Some(Intro {
@@ -62,14 +62,9 @@ impl Chat {
         (bar, right): (Rect, f32),
         actions: &mut Vec<Action>,
     ) -> Option<f32> {
-        let conversation = self.conversations.iter().find(|c| c.id == self.current)?;
+        let conversation = self.open_conversation()?;
         let partner = conversation.chat_partner().filter(|_| conversation.load == Load::Loaded)?.id.clone();
-        let memories = match (conversation.memories.len(), conversation.reviewing.is_some()) {
-            (0, false) => "Memories".to_owned(),
-            (0, true) => "Memories …".to_owned(),
-            (n, false) => format!("Memories · {n}"),
-            (n, true) => format!("Memories · {n} …"),
-        };
+        let memories = memories_label(conversation.memories.len(), conversation.reviewing.is_some());
         // Someone no longer in the library can only go on in this chat.
         let kept = self.library.get(Kind::Character, &partner).is_some();
         let mut x = right;

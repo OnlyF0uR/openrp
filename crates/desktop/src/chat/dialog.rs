@@ -13,16 +13,16 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
-use super::{Chat, Load, Menu, Reasoning, model_name, names, tools, usable};
+use super::{Chat, Menu, PRIMARY_KEY, Reasoning, model_name, names, tools, usable};
 use crate::app::Action;
 use crate::color::{ColorPicker, Pick, color_button};
 use crate::editor::Editor;
 use crate::form::{FIELD_PAD, Fields};
-use crate::library::{Kind, Record, name_editor, portrait, text_editor};
+use crate::library::{Kind, Record, first_line, name_editor, portrait};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::Style;
 use crate::theme;
-use crate::ui::{ButtonStyle, Ui, button, icon, id, segmented};
+use crate::ui::{ButtonStyle, Ui, button, icon, id, primary, segmented};
 
 /// The form's fields. Generating uses only the first, for the idea.
 const NAME: usize = 0;
@@ -382,7 +382,7 @@ impl Chat {
                 // The starred persona fills in by itself.
                 let persona = self.library.default_persona().cloned().unwrap_or_default();
                 let fields =
-                    Fields::new([name_editor(&persona.name), text_editor(&persona.description)], [false, true]);
+                    Fields::new([name_editor(&persona.name), Editor::holding(&persona.description)], [false, true]);
                 let mut form = CharacterForm::new(current, fields, Subject::Player, false);
                 (form.portrait, form.color) = (persona.portrait, persona.color);
                 self.character_form = Some(form);
@@ -426,9 +426,9 @@ impl Chat {
     /// Opens the form as a dialog over the story.
     fn open_form(&mut self, subject: Subject, name: &str, description: &str) {
         let fields = if subject.single() {
-            Fields::new([text_editor(name), text_editor("")], [true, true])
+            Fields::new([Editor::holding(name), Editor::default()], [true, true])
         } else {
-            Fields::new([name_editor(name), text_editor(description)], [false, true])
+            Fields::new([name_editor(name), Editor::holding(description)], [false, true])
         };
         self.menu = None;
         self.character_form = Some(CharacterForm::new(self.current, fields, subject, true));
@@ -531,9 +531,7 @@ impl Chat {
             self.character_form = None;
             let conversation = self.current();
             conversation.memories = typed;
-            if !conversation.is_fresh() && conversation.load == Load::Loaded {
-                actions.push(Action::SaveSession(conversation.to_session()));
-            }
+            conversation.save(actions);
             return;
         }
         let name = form.fields.text(NAME).trim().to_owned();
@@ -597,9 +595,7 @@ impl Chat {
             Subject::Direction(direction) => (conversation.note, conversation.direction) = (name, direction),
             Subject::Memory | Subject::Generate { .. } => {}
         }
-        if !conversation.is_fresh() && conversation.load == Load::Loaded {
-            actions.push(Action::SaveSession(conversation.to_session()));
-        }
+        conversation.save(actions);
         if begins {
             self.greet(actions);
         }
@@ -607,8 +603,7 @@ impl Chat {
 
     /// Asks the generator for someone matching `idea`.
     fn generate(&mut self, idea: String, actions: &mut Vec<Action>) {
-        let conversation =
-            self.conversations.iter().find(|c| c.id == self.current).expect("the current conversation always exists");
+        let conversation = self.open_conversation().expect("the current conversation always exists");
         let world = conversation
             .world
             .as_deref()
@@ -675,7 +670,7 @@ impl Chat {
         }
         match made(result) {
             Ok((name, description)) => {
-                form.fields = Fields::new([name_editor(&name), text_editor(&description)], [false, true]);
+                form.fields = Fields::new([name_editor(&name), Editor::holding(&description)], [false, true]);
                 form.subject = Subject::NewMember;
             }
             Err(error) => form.subject = Subject::Generate { request: None, error: Some(error) },
@@ -690,7 +685,7 @@ impl Chat {
         cb: &mut Option<Clipboard>,
         actions: &mut Vec<Action>,
     ) {
-        let primary = if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() };
+        let primary = primary(mods);
         let Some(form) = self.character_form() else {
             return;
         };
@@ -975,7 +970,7 @@ impl Chat {
                 let mut label = p.layout(&record.name, theme::LABEL, None);
                 label.truncate(p.fonts, width);
                 let about = if record.comment.is_empty() {
-                    record.description.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("No description")
+                    first_line(&record.description).unwrap_or("No description")
                 } else {
                     record.comment.as_str()
                 };
@@ -1069,10 +1064,10 @@ impl Chat {
             self.play_as(index);
         }
         if let Some(anchor) = open_more {
-            self.open_library_menu(Menu::Personas, anchor);
+            self.toggle_menu_at(Menu::Personas, anchor);
         }
         if let Some((menu, anchor)) = model_menu {
-            self.open_library_menu(menu, anchor);
+            self.toggle_menu_at(menu, anchor);
         }
         if keep {
             self.library.save_persona(&name, (&description, &photo, &color), actions);
@@ -1104,9 +1099,8 @@ impl Chat {
             Some((busy, _)) => !busy,
             None => matches!(subject, Subject::Scene | Subject::Direction(_)) || (!name.is_empty() && !taken),
         };
-        let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
-        let tip =
-            p.layout(&format!("{shortcut} to {}", submit.trim_end_matches('…').to_lowercase()), theme::TINY, None);
+        let action = submit.trim_end_matches('…').to_lowercase();
+        let tip = p.layout(&format!("{PRIMARY_KEY}+Enter to {action}"), theme::TINY, None);
         if ready {
             p.text(&tip, x, y + (34.0 - tip.height()) * 0.5, t.text_faint);
         }
@@ -1263,9 +1257,8 @@ impl Chat {
         }
         y += 30.0 + 24.0;
 
-        let shortcut = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
-        let find = if cfg!(target_os = "macos") { "Cmd+F" } else { "Ctrl+F" };
-        let tip = p.layout(&format!("Enter adds a memory, {find} searches, {shortcut} saves"), theme::TINY, None);
+        let keys = format!("Enter adds a memory, {PRIMARY_KEY}+F searches, {PRIMARY_KEY}+Enter saves");
+        let tip = p.layout(&keys, theme::TINY, None);
         p.text(&tip, x, y + (34.0 - tip.height()) * 0.5, t.text_faint);
         let save = Rect::new(x + inner - 120.0, y, 120.0, 34.0);
         let cancelled = button(p, ui, Rect::new(save.x - 98.0, y, 90.0, 34.0), "Cancel", ButtonStyle::Ghost, true);
@@ -1654,7 +1647,7 @@ mod tests {
 
         // Emptied, the model sets it afresh.
         chat.edit_scene();
-        chat.character_form().unwrap().fields = Fields::new([text_editor(""), text_editor("")], [true, true]);
+        chat.character_form().unwrap().fields = Fields::new([Editor::default(), Editor::default()], [true, true]);
         chat.submit_form(&mut actions);
         assert!(chat.current().scene.is_empty());
     }

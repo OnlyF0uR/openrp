@@ -38,13 +38,6 @@ impl Login {
         self.form.caret()
     }
 
-    /// Asks to use the provider entered, if the form accepts it.
-    fn connect(&mut self, actions: &mut Vec<Action>) {
-        if let Some((base_url, api_key)) = self.form.submit() {
-            actions.push(Action::Connect { base_url, api_key });
-        }
-    }
-
     /// Text committed by an input method.
     pub fn commit(&mut self, text: &str) {
         self.form.insert(text);
@@ -59,7 +52,7 @@ impl Login {
         actions: &mut Vec<Action>,
     ) {
         if self.form.key(event, mods, cb) {
-            self.connect(actions);
+            self.form.connect(actions);
         }
     }
 
@@ -94,7 +87,7 @@ impl Login {
         self.form.draw(p, ui, x, y, inner, actions);
         y += form_h + 24.0;
         if button(p, ui, Rect::new(x, y, inner, 36.0), "Connect", ButtonStyle::Primary, true) {
-            self.connect(actions);
+            self.form.connect(actions);
         }
     }
 }

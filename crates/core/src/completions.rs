@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, parse_error_body};
 use crate::error::{Error, Result};
-use crate::responses::{Completion, InputItem, ResponseRequest, StreamEvent, ToolCall, ToolChoice, Usage, read_events};
+use crate::responses::{
+    Completion, InputItem, MAX_CALLS, ResponseRequest, StreamEvent, ToolCall, ToolChoice, Usage, read_events,
+};
 
-/// Most tool calls one reply may make; a hostile stream can't grow past it.
-const MAX_CALLS: usize = 64;
 /// Tags some models (Gemma, DeepSeek on some servers) wrap their reasoning
 /// in inside the reply's text: opening and closing.
 const THOUGHT: [(&str, &str); 2] = [("<thought>", "</thought>"), ("<think>", "</think>")];

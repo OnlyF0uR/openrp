@@ -54,14 +54,7 @@ impl Fields {
     /// Multi-line fields holding `texts` (at least one), the first focused.
     #[must_use]
     pub fn multiline(texts: &[String]) -> Self {
-        let editors: Vec<Editor> = texts
-            .iter()
-            .map(|text| {
-                let mut editor = Editor::default();
-                editor.insert(text);
-                editor
-            })
-            .collect();
+        let editors: Vec<Editor> = texts.iter().map(|text| Editor::holding(text)).collect();
         let n = editors.len();
         Self {
             editors,
@@ -82,13 +75,7 @@ impl Fields {
 
     /// Adds a multi-line field holding `text` at the end, focused.
     pub fn push(&mut self, text: &str) {
-        let mut editor = Editor::default();
-        editor.insert(text);
-        self.editors.push(editor);
-        self.multiline.push(true);
-        self.layouts.push(None);
-        self.focus = self.editors.len() - 1;
-        self.selecting = None;
+        self.insert_field(self.editors.len(), Editor::holding(text));
     }
 
     /// Adds a multi-line field holding `editor` at `index`, focused.
@@ -127,9 +114,7 @@ impl Fields {
 
     /// Replaces the text of field `index`.
     pub fn replace(&mut self, index: usize, text: &str) {
-        let mut editor = Editor::default();
-        editor.insert(text);
-        self.editors[index] = editor;
+        self.editors[index] = Editor::holding(text);
     }
 
     /// Whether another group of fields has the keys (see [`Self::set_idle`]).

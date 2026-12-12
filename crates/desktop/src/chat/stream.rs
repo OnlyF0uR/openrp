@@ -39,7 +39,7 @@ use openrp_core::{
 };
 
 use super::tools;
-use super::{Chat, Conversation, Entry, Load, StreamingCall};
+use super::{Chat, Conversation, Entry, Load, StreamingCall, cost_of};
 use crate::app::Action;
 use crate::library::Kind;
 
@@ -313,7 +313,7 @@ pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>
 fn examples(text: &str) -> String {
     let lines: Vec<&str> =
         text.lines().map(str::trim_end).filter(|l| !l.trim().eq_ignore_ascii_case("<start>")).collect();
-    lines.join("\n").split("\n\n\n").collect::<Vec<_>>().join("\n\n").trim().to_owned()
+    lines.join("\n").replace("\n\n\n", "\n\n").trim().to_owned()
 }
 
 /// Every lore entry of a story, the world's (`lore`) and then each cast
@@ -385,18 +385,21 @@ pub(super) fn story_state(
     if !lore.is_empty() {
         let _ = write!(state, "\n\n# Lore\n\n{LORE}\n\n{}", lore.join("\n\n"));
     }
-    if !memories.is_empty() {
-        let _ = write!(state, "\n\n# Memories\n\n{MEMORIES}\n");
-        for memory in memories {
-            let _ = write!(state, "\n- {memory}");
-        }
-    }
+    state.push_str(&memories_section(memories));
     let _ = write!(state, "{}", direction_section((direction, note), false));
     if !newcomers.is_empty() {
         let _ = write!(state, "\n\n# Someone new\n\n{}", NEWCOMERS.replace("{names}", &newcomers.join(", ")));
     }
     let _ = write!(state, "\n\n{}", STORY_TURN.replace("{user}", player.unwrap_or("the user's character")));
     state
+}
+
+/// The memories as a section of what the model reads last; empty without any.
+fn memories_section(memories: &[String]) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+    memories.iter().fold(format!("\n\n# Memories\n\n{MEMORIES}\n"), |section, memory| section + "\n- " + memory)
 }
 
 /// The user's direction as a section of what the model reads last
@@ -455,12 +458,7 @@ pub(super) fn chat_state(
     if !lore.is_empty() {
         let _ = write!(notes, "\n\n# Background\n\n{LORE}\n\n{}", lore.join("\n\n"));
     }
-    if !memories.is_empty() {
-        let _ = write!(notes, "\n\n# Memories\n\n{MEMORIES}\n");
-        for memory in memories {
-            let _ = write!(notes, "\n- {memory}");
-        }
-    }
+    notes.push_str(&memories_section(memories));
     notes.push_str(&direction_section((direction, note), true));
     let turn = CHAT_TURN.replace("{char}", partner);
     if notes.is_empty() { turn } else { format!("{CHAT_STATE}{notes}\n\n{turn}") }
@@ -797,12 +795,7 @@ impl Conversation {
         self.is_chat()
             && self.load == Load::Loaded
             && !self.busy()
-            && self.entries.last().is_some_and(|e| {
-                e.message.role == Role::Assistant
-                    && !e.message.failed
-                    && !e.message.compaction
-                    && !e.message.content.trim().is_empty()
-            })
+            && self.entries.last().is_some_and(|e| e.message.is_reply() && !e.message.content.trim().is_empty())
     }
 
     /// The model owes a reply and nothing is on its way: the last prompt or
@@ -921,7 +914,7 @@ impl Chat {
             self.conversations[index].reviewed = review.before;
             return;
         };
-        let cost = self.models.iter().find(|m| m.id == review.model).map_or(0.0, |m| m.cost(usage));
+        let cost = cost_of(&self.models, &review.model, usage);
         let conversation = &mut self.conversations[index];
         conversation.carried_cost += cost;
         if let Some(call) = call.filter(|c| c.name == tools::REMEMBER) {
@@ -1123,8 +1116,7 @@ impl Chat {
                 entry.streaming_calls.clear();
                 // Failed attempts before this reply are billed with it; more
                 // of a reply adds to what it cost.
-                let cost = self.models.iter().find(|m| m.id == stream.model).map_or(0.0, |m| m.cost(usage))
-                    + std::mem::take(carried_cost);
+                let cost = cost_of(&self.models, &stream.model, usage) + std::mem::take(carried_cost);
                 let usage = if stream.extends.is_some() { message.usage + usage } else { usage };
                 message.cost = if stream.extends.is_some() { message.cost + cost } else { cost };
                 message.model = Some(stream.model.clone());

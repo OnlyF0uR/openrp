@@ -57,9 +57,8 @@ impl ProviderForm {
     /// `base_url` in the address field.
     #[must_use]
     pub fn new(base_url: &str, active: Option<(String, bool)>, saved: Vec<String>) -> Self {
-        let mut url = Editor::default();
-        url.insert(base_url);
-        Self { fields: Fields::new([url, Editor::default()], [false, false]), active, saved, error: None }
+        let fields = Fields::new([Editor::holding(base_url), Editor::default()], [false, false]);
+        Self { fields, active, saved, error: None }
     }
 
     /// Text committed by an input method.
@@ -83,9 +82,16 @@ impl ProviderForm {
         event.logical_key == Key::Named(NamedKey::Enter)
     }
 
+    /// Asks to use the provider entered, if the form accepts it.
+    pub fn connect(&mut self, actions: &mut Vec<Action>) {
+        if let Some((base_url, api_key)) = self.submit() {
+            actions.push(Action::Connect { base_url, api_key });
+        }
+    }
+
     /// The address and key to connect with (`None`: the field was empty),
     /// or `None` with [`ProviderForm::error`] set when the address is not one.
-    pub fn submit(&mut self) -> Option<(String, Option<String>)> {
+    fn submit(&mut self) -> Option<(String, Option<String>)> {
         let url = self.fields.text(URL).trim().trim_end_matches('/');
         // People paste the endpoint as often as the root.
         let url = url.strip_suffix("/chat/completions").unwrap_or(url);

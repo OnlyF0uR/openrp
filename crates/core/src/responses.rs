@@ -15,6 +15,8 @@ use crate::sse;
 const MAX_LINE: u64 = 8 << 20;
 /// Most data one SSE event may carry, in bytes.
 const MAX_EVENT: usize = 16 << 20;
+/// Most tool calls one reply may make; a hostile stream can't grow past it.
+pub(crate) const MAX_CALLS: usize = 64;
 
 /// Author of a conversation turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,10 +37,10 @@ pub struct Usage {
     /// Generated tokens.
     pub output_tokens: u64,
     /// Prompt tokens read from the provider's prompt cache.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub cached_tokens: u64,
     /// Prompt tokens written to the prompt cache.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "crate::session::is_default")]
     pub cache_write_tokens: u64,
 }
 
@@ -62,11 +64,6 @@ impl std::ops::Add for Usage {
             cache_write_tokens: self.cache_write_tokens + other.cache_write_tokens,
         }
     }
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
-fn is_zero(n: &u64) -> bool {
-    *n == 0
 }
 
 /// A function call requested by the model.
