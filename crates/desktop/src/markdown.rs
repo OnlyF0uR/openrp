@@ -484,21 +484,23 @@ fn find_backticks(src: &str, from: usize, n: usize) -> Option<usize> {
 /// Length of a bare URL starting at `i`, trailing punctuation excluded.
 fn bare_url(src: &str, i: usize) -> Option<usize> {
     let rest = &src[i..];
-    if !(rest.starts_with("https://") || rest.starts_with("http://")) {
-        return None;
-    }
+    let scheme = ["https://", "http://"].into_iter().find(|scheme| rest.starts_with(scheme))?;
     if i > 0 && src.as_bytes()[i - 1].is_ascii_alphanumeric() {
         return None;
     }
     let mut len = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
-    while len > 0 && rest[..len].ends_with(['.', ',', ':', ';', '!', '?', '\'']) {
-        len -= 1;
-    }
     // Keep a closing parenthesis only when the URL opened one.
-    if rest[..len].ends_with(')') && rest[..len].matches('(').count() < rest[..len].matches(')').count() {
+    let mut unopened = rest[..len].matches(')').count().saturating_sub(rest[..len].matches('(').count());
+    loop {
+        let url = &rest[..len];
+        if url.ends_with(')') && unopened > 0 {
+            unopened -= 1;
+        } else if !url.ends_with(['.', ',', ':', ';', '!', '?', '\'']) {
+            break;
+        }
         len -= 1;
     }
-    (len > "https://".len()).then_some(len)
+    (len > scheme.len()).then_some(len)
 }
 
 fn with_link(out: &mut Inline, mark: Mark, url: &str) -> Mark {
@@ -683,6 +685,10 @@ mod tests {
         let i = parse_inline("see [the **docs**](https://a.io/x \"t\") or https://b.io/y). <https://c.io>");
         assert_eq!(i.text, "see the docs or https://b.io/y). https://c.io");
         assert_eq!(i.links, ["https://a.io/x", "https://b.io/y", "https://c.io"]);
+        // The shortest address is a scheme and one letter; what closes the
+        // sentence around a URL is not part of it.
+        let bare = parse_inline("http://a (see http://b.io/(x).) or http:// and https://");
+        assert_eq!(bare.links, ["http://a", "http://b.io/(x)"]);
         let docs = i.spans.iter().find(|(r, _)| &i.text[r.clone()] == "docs").unwrap().1;
         assert!(docs.strong && docs.link == 1);
     }
