@@ -1758,7 +1758,7 @@ impl Chat {
                 }
                 let top = main.y + theme::HEADER_HEIGHT;
                 let card = if self.current().needs_player() {
-                    self.draw_character_form(p, ui, Rect::new(main.x, top, main.w, main.h - top), actions);
+                    self.draw_character_form(p, ui, Rect::new(main.x, top, main.w, main.bottom() - top), actions);
                     Rect::default()
                 } else {
                     let (composer_top, card) = if self.current().playable() {
