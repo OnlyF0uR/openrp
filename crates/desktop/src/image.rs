@@ -23,7 +23,16 @@ const MAX_PIXELS: usize = 48_000_000;
 /// Largest thumbnail side, in pixels.
 const MAX_THUMB: u32 = 1024;
 
-/// A thumbnail: the file and the exact size it is drawn at.
+/// The thumbnail for a picture drawn `w` by `h` pixels: that size, or the
+/// largest thumbnail of its shape when the picture is larger.
+#[must_use]
+pub fn thumb_size(w: f32, h: f32) -> (u32, u32) {
+    let shrink = (MAX_THUMB as f32 / w.max(h)).min(1.0);
+    ((w * shrink).round().max(1.0) as u32, (h * shrink).round().max(1.0) as u32)
+}
+
+/// A thumbnail: the file and its size, the one it is drawn at unless that
+/// is past the largest (see [`thumb_size`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ImageKey {
     /// Absolute path of the image file.
@@ -445,6 +454,17 @@ mod tests {
         assert_eq!(rotated, [a, b].concat());
         // Orientation 8 (90° counter-clockwise): B over A.
         assert_eq!(orient([a, b].concat(), 2, 1, 8), [b, a].concat());
+    }
+
+    #[test]
+    fn a_picture_past_the_largest_thumbnail_keeps_its_shape() {
+        assert_eq!(thumb_size(300.0, 132.0), (300, 132), "drawn as it is");
+        assert_eq!(thumb_size(0.0, 0.0), (1, 1));
+        // The opening of a story at 300 %: 1140 by 636 pixels.
+        let (w, h) = thumb_size(1140.0, 636.0);
+        assert_eq!((w, h), (MAX_THUMB, 571));
+        let mut atlas = ImageAtlas::default();
+        assert_eq!(atlas.lookup(&ImageKey { path: "x".into(), w, h }), Lookup::Loading, "decoded, not refused");
     }
 
     #[test]

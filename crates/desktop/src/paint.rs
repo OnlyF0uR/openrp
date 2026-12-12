@@ -135,10 +135,15 @@ impl<'a> Painter<'a> {
         let (left, top) = ((rect.x * s).round(), (rect.y * s).round());
         // The size alone decides the key: scrolling must not re-decode.
         let (width, height) = ((rect.w * s).round(), (rect.h * s).round());
-        let key = ImageKey { path: path.to_owned(), w: width.max(1.0) as u32, h: height.max(1.0) as u32 };
+        let (w, h) = crate::image::thumb_size(width, height);
+        let key = ImageKey { path: path.to_owned(), w, h };
         let lookup = self.images.lookup(&key);
         if let Lookup::Ready(uv) = lookup {
-            // Exactly the thumbnail's pixels, so texels map one to one.
+            // Exactly the thumbnail's pixels, so texels map one to one. A
+            // picture larger than a thumbnail gets is stretched: half a
+            // texel in, so filtering never reaches its neighbours.
+            let stretched = (w as f32) < width || (h as f32) < height;
+            let uv = if stretched { [uv[0] + 0.5, uv[1] + 0.5, uv[2] - 1.0, uv[3] - 1.0] } else { uv };
             self.push(
                 Rect::new(left / s, top / s, width / s, height / s),
                 [1.0; 4],
