@@ -15,9 +15,9 @@ use crate::ui::{ButtonStyle, Ui, button, logo};
 /// State of the connect screen.
 pub struct Login {
     form: ProviderForm,
-    /// Something that went wrong out of sight (a failed save), told once
-    /// the chat opens.
-    pub problem: Option<String>,
+    /// What went wrong out of sight (a failed save), told once the chat
+    /// opens, each with whether the data folder helps.
+    pub problems: Vec<(String, bool)>,
     /// How far the card is scrolled, when it is taller than the window.
     scroll: f32,
 }
@@ -29,7 +29,7 @@ impl Login {
     pub fn new(error: Option<String>, base_url: &str, saved: Vec<String>) -> Self {
         let mut form = ProviderForm::new(base_url, None, saved);
         form.error = error;
-        Self { form, problem: None, scroll: 0.0 }
+        Self { form, problems: Vec::new(), scroll: 0.0 }
     }
 
     /// Where the input method's candidate window should appear.

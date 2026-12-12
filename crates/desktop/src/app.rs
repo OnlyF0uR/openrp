@@ -248,7 +248,7 @@ pub enum Action {
     LoadModels,
     /// Persist the model for work beside the story; `None`: the story's.
     SetUtilityModel(Option<String>),
-    /// Show `~/.openrp/sessions` in the file manager.
+    /// Show `~/.openrp` in the file manager.
     OpenDataDir,
     /// Open a link (from a reply, or the app's own to its releases) in the browser.
     OpenLink(String),
@@ -386,6 +386,8 @@ impl App {
                 "A line of config.toml could not be read ({e}). It is left as it is and its setting uses the default."
             ));
         }
+        // Shown on the connect screen too, where it may be why the address is gone.
+        let config_problem = problems.first().cloned();
         let scheme = Scheme::from_key(config.theme.as_deref());
         let zoom = config.zoom.as_deref().and_then(|z| z.parse().ok()).map_or(100, |z: u16| z.clamp(ZOOM.0, ZOOM.1));
         let ((width, height), maximized) = window_state(config.window.as_deref());
@@ -469,7 +471,7 @@ impl App {
             ui: Ui::default(),
             start: now,
             last_frame: now,
-            screen: Screen::Login(Box::new(Login::new(None, "", saved(&config)))),
+            screen: Screen::Login(Box::new(Login::new(config_problem, "", saved(&config)))),
             config,
             config_unreadable,
             client: client.unwrap_or_default(),
@@ -613,10 +615,12 @@ impl App {
         let chat = match &mut self.screen {
             Screen::Chat(chat) => chat,
             Screen::Login(login) => {
-                let problem = login.problem.take();
+                let problems = std::mem::take(&mut login.problems);
                 self.enter_chat();
-                if let (Some(problem), Screen::Chat(chat)) = (problem, &mut self.screen) {
-                    chat.notify(problem, false);
+                if let Screen::Chat(chat) = &mut self.screen {
+                    for (text, folder) in problems {
+                        chat.notify(text, folder);
+                    }
                 }
                 return;
             }
@@ -675,7 +679,15 @@ impl App {
         });
         if let Err(e) = spawned {
             log::error(format!("cannot spawn worker thread: {e}"));
+            self.problem(format!("That could not be started: {e}"));
         }
+    }
+
+    /// Shows `text` as a problem on the screen that is up, at the event
+    /// loop's next turn: what the user asked for did not happen.
+    fn problem(&self, text: String) {
+        // Fails only if the event loop is gone, i.e. the app is exiting.
+        let _ = self.proxy.send_event(WorkerEvent::Problem { text, folder: false });
     }
 
     /// Routes a window event.
@@ -791,7 +803,7 @@ impl App {
             }
             (WorkerEvent::Update(report), Screen::Chat(chat)) => chat.update_report(report),
             (WorkerEvent::Problem { text, folder }, Screen::Chat(chat)) => chat.notify(text, folder),
-            (WorkerEvent::Problem { text, .. }, Screen::Login(login)) => login.problem = Some(text),
+            (WorkerEvent::Problem { text, folder }, Screen::Login(login)) => login.problems.push((text, folder)),
             (WorkerEvent::SessionLoaded { conversation, result }, Screen::Chat(chat)) => {
                 chat.session_loaded(conversation, result.map(|s| *s), &mut actions);
             }
@@ -1016,6 +1028,7 @@ impl App {
             Action::OpenFolder(path) => {
                 if let Err(e) = platform::open_folder(&path) {
                     log::error(format!("cannot open the folder: {e}"));
+                    self.problem(format!("Could not open {}: {e}", path.display()));
                 }
             }
             Action::LoadModels => self.load_models(),
@@ -1027,11 +1040,13 @@ impl App {
                 self.save_config();
             }
             Action::OpenDataDir => {
-                if let Some(dir) = &self.sessions_dir {
+                // `~/.openrp`, which holds the stories' folder and the rest.
+                if let Some(dir) = self.sessions_dir.as_deref().and_then(Path::parent) {
                     // The folder may not exist before the first save.
                     let _ = std::fs::create_dir_all(dir);
                     if let Err(e) = platform::open_folder(dir) {
                         log::error(format!("cannot open the data folder: {e}"));
+                        self.problem(format!("Could not open {}: {e}", dir.display()));
                     }
                 }
             }
@@ -1040,6 +1055,7 @@ impl App {
                 let safe = ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme));
                 if safe && let Err(e) = platform::open_url(&url) {
                     log::error(format!("cannot open link: {e}"));
+                    self.problem(format!("Could not open the link: {e}"));
                 }
             }
             Action::Update(job) => {

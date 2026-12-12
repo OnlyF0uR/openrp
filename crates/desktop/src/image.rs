@@ -108,7 +108,7 @@ impl ImageAtlas {
             Ok(pixels) if pixels.len() == key.w as usize * key.h as usize * 4 => pixels,
             Ok(_) => return,
             Err(e) => {
-                eprintln!("openrp: no thumbnail for {}: {e}", key.path);
+                crate::log::error(format!("no thumbnail for {}: {e}", key.path));
                 self.failed.insert(key.path);
                 return;
             }
