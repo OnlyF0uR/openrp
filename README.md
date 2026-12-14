@@ -274,7 +274,9 @@ cargo clippy --workspace --all-targets
   to tool calls go back with them, as they require. Google numbers every call of a reply 0, so a
   new call id starts a new call. When the model you used last is not offered,
   the app picks one that can chat (not a speech, image or embedding model), stable before preview.
-  For stories the model must support tool calls; chats need none.
+  For stories the model must support tool calls; chats need none. Requests to an `https` address
+  offer the hybrid post-quantum key exchange (X25519 with ML-KEM-768), used wherever the
+  provider takes it, so traffic recorded today is not readable by a later quantum computer.
 - **The window remembers** its size and whether it was maximized.
 - **Zoom** (Ctrl/Cmd + and -, Ctrl/Cmd+0 resets): everything grows or shrinks, from 50% to 200%,
   in steps of 10%; kept for the next start.

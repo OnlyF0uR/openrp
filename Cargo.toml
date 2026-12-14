@@ -11,16 +11,18 @@ repository = "https://github.com/OnlyF0uR/openrp"
 
 [workspace.dependencies]
 openrp-core = { path = "crates/core" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# `rustls` is TLS on aws-lc-rs, which offers the hybrid post-quantum key exchange
+# (X25519MLKEM768) to providers that take it; ring has none.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 # Without `wayland-csd-adwaita`: the window is undecorated on Linux, so the
 # title bar it draws (and its font and rasteriser) would never show.
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std", "opentype-layout"] }
 bytemuck = "1.25.2"
-arboard = { version = "3.6.1", default-features = false }
+arboard = { version = "3.7.0", default-features = false }
 # The clipboard of a Wayland window: arboard reaches Wayland only through
 # XWayland, where a copy from this window never arrives. Pinned to the release
 # built on winit 0.30's smithay-client-toolkit (0.19), so it adds no second
@@ -30,10 +32,11 @@ smithay-clipboard = { version = "=0.7.2", default-features = false, features = [
 # the risk; these three are fuzzed and pure Rust. zune-jpeg's features are SIMD only.
 png = "0.18.1"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std", "x86", "neon"] }
-image-webp = "0.2.4"
+image-webp = "0.2.5"
 # Checks a release's signature and digests before the app updates itself. Ed25519
-# and SHA-256 are not to be written by hand; `ureq`'s TLS already builds it.
-ring = { version = "0.17.14", default-features = false }
+# and SHA-256 are not to be written by hand; `ureq`'s TLS already builds it, with
+# these features (its hybrid post-quantum key exchange needs this library).
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
