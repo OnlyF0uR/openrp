@@ -567,7 +567,7 @@ impl App {
                 let session = sessions.load(&id).ok()?;
                 keep.extend(session.cast.into_iter().map(|m| m.portrait).chain(session.player.map(|p| p.portrait)));
             }
-            store.portraits.collect_garbage(&keep, Duration::from_secs(24 * 60 * 60)).ok()
+            store.portraits.collect_garbage(&keep, Duration::from_hours(24)).ok()
         };
         let spawned = std::thread::Builder::new().name("openrp-sweep".into()).spawn(move || {
             if let Some(deleted @ 1..) = sweep() {

@@ -226,7 +226,7 @@ impl Doc {
         let mut reused = 0;
         // Code blocks keep their scroll while a reply streams in.
         let (mut code_scroll, code_drag) =
-            previous.as_mut().map(|p| (std::mem::take(&mut p.code_scroll), p.code_drag)).unwrap_or_default();
+            previous.as_mut().map_or_default(|p| (std::mem::take(&mut p.code_scroll), p.code_drag));
         if let Some(prev) = previous.filter(|p| p.key == key) {
             reused = prev.blocks.iter().zip(&blocks).take_while(|(a, b)| a == b).count();
             // The last reused block's end marks where rebuilding resumes.

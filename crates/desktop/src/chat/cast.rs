@@ -245,7 +245,7 @@ impl Chat {
     /// Rows of cast member `member`'s menu: editing them first; storing them
     /// updates the library character they were cast from, if there is one.
     pub(super) fn member_menu(&mut self, member: usize) -> Vec<MenuItem> {
-        let id = self.current().cast.get(member).map(|m| m.id.clone()).unwrap_or_default();
+        let id = self.current().cast.get(member).map_or_default(|m| m.id.clone());
         let store = if self.library.get(Kind::Character, &id).is_some() {
             "Update in Characters"
         } else {

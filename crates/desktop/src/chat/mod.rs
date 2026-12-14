@@ -1867,7 +1867,7 @@ impl Chat {
                     card
                 };
                 ui.blocker = covered;
-                let member_menu = panel.map(|panel| self.draw_cast_panel(p, ui, panel, actions)).unwrap_or_default();
+                let member_menu = panel.map_or_default(|panel| self.draw_cast_panel(p, ui, panel, actions));
                 [card, member_menu]
             }
         };

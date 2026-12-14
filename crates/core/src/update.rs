@@ -7,11 +7,17 @@
 //!   button in the settings, and the app never looks for a release on its
 //!   own, at start or on a timer.
 //! * **A release is believed by its signature.** Every release carries a
-//!   manifest (`update.manifest`): a first line with an Ed25519 signature in
-//!   hex, then the JSON it signs, `{"version": "1.2.3", "files": {"<name>":
-//!   {"size": 1, "sha256": "<hex>"}}}`. The signature is checked against the
-//!   key in `packaging/update-key.pub`, compiled in; its other half signs
-//!   the releases and is never in the repository.
+//!   manifest (`update-2.manifest`): a first line naming the signature's
+//!   scheme and giving it in hex (`ml-dsa-87 <hex>`), then the JSON it
+//!   signs, `{"version": "1.2.3", "files": {"<name>": {"size": 1, "sha256":
+//!   "<hex>"}}}`. The signature is checked against the key in
+//!   `packaging/update-key-2.pub`, compiled in; its other half signs the
+//!   releases ([`sign`]) and is never in the repository.
+//! * **Post-quantum.** The scheme is ML-DSA-87 (FIPS 204), which a quantum
+//!   computer is not known to break; no elliptic curve is trusted here. The
+//!   Ed25519 `update.manifest` a release also carries is for the copies
+//!   from before this one, which believe nothing else: this code never
+//!   reads it.
 //! * **Only forward.** A manifest that is not newer than the running
 //!   version is no update, so an old signed release cannot be passed off as
 //!   one.
@@ -35,6 +41,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use aws_lc_rs::signature::KeyPair as _;
 use aws_lc_rs::{digest, signature};
 use serde_json::Value;
 
@@ -48,10 +55,13 @@ const LATEST: &str = "https://github.com/OnlyF0uR/openrp/releases/latest/downloa
 /// Every release's files, under `v<version>/`.
 const RELEASES: &str = "https://github.com/OnlyF0uR/openrp/releases/download";
 /// The manifest's name among a release's files.
-const MANIFEST: &str = "update.manifest";
+const MANIFEST: &str = "update-2.manifest";
+/// The signature scheme of a release, as its manifest and the keys name it.
+const SCHEME: &str = "ml-dsa-87";
 /// The key releases are signed with: its public half, in hex.
-const KEY: &str = include_str!("../../../packaging/update-key.pub");
-/// A manifest is a few hundred bytes; more than this is not one.
+const KEY: &str = include_str!("../../../packaging/update-key-2.pub");
+/// A manifest is its signature (9 KiB in hex) and a few hundred bytes; more
+/// than this is not one.
 const MANIFEST_LIMIT: u64 = 64 * 1024;
 /// What is said of a download that is not what the manifest promised.
 const MISMATCH: &str = "The download is not the file the release was signed with. Nothing was changed.";
@@ -218,8 +228,7 @@ struct Source {
 
 impl Source {
     fn github() -> Self {
-        // An unreadable key verifies nothing, so every release is refused.
-        Self { latest: LATEST.into(), releases: RELEASES.into(), key: unhex(KEY).unwrap_or_default(), secure: true }
+        Self { latest: LATEST.into(), releases: RELEASES.into(), key: public_key(), secure: true }
     }
 
     fn agent(&self, limit: Duration) -> ureq::Agent {
@@ -261,6 +270,75 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     text.chunks(2).map(|pair| Some((digit(pair[0])? << 4) | digit(pair[1])?)).collect()
 }
 
+/// Reads `<scheme> <hex>`, as a key and a manifest's first line are written:
+/// the scheme's name and the bytes.
+fn tagged(line: &str) -> Option<(&str, Vec<u8>)> {
+    let (scheme, hex) = line.trim().split_once(' ')?;
+    Some((scheme, unhex(hex)?))
+}
+
+/// The bytes of a key written for the scheme this version signs with.
+fn key_of(line: &str) -> Option<Vec<u8>> {
+    let (scheme, key) = tagged(line)?;
+    (scheme == SCHEME).then_some(key)
+}
+
+/// The public half of the signing key, as compiled in. An unreadable one
+/// verifies nothing, so every release is refused.
+fn public_key() -> Vec<u8> {
+    key_of(KEY).unwrap_or_default()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+/// A new key to sign releases with: the line to keep secret (the Actions
+/// secret `UPDATE_SIGNING_KEY_2`), and the line for
+/// `packaging/update-key-2.pub`, which every copy built after it believes.
+///
+/// # Errors
+///
+/// When the system gives no randomness to make a key from.
+pub fn new_key() -> Result<(String, String), String> {
+    let failed = |_| "Could not make a key.".to_owned();
+    let pair = signature::PqdsaKeyPair::generate(&signature::ML_DSA_87_SIGNING).map_err(failed)?;
+    let seed = pair.seed().map_err(failed)?;
+    Ok((format!("{SCHEME} {}", hex(seed.as_ref())), format!("{SCHEME} {}", hex(pair.public_key().as_ref()))))
+}
+
+/// Signs `json` with the secret line `key` ([`new_key`]): the manifest a
+/// release carries, which [`run`] believes.
+///
+/// # Errors
+///
+/// When `key` is no key, or not the one whose public half is compiled in:
+/// no copy would take what it signs.
+pub fn sign(key: &str, json: &[u8]) -> Result<Vec<u8>, String> {
+    let pair = key_of(key)
+        .and_then(|seed| signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, &seed).ok())
+        .ok_or("The signing key is not one: it reads `ml-dsa-87 <64 hex digits>`.")?;
+    if pair.public_key().as_ref() != public_key() {
+        return Err(
+            "The signing key is not the one in packaging/update-key-2.pub: no app would take this release.".into()
+        );
+    }
+    sign_with(&pair, json)
+}
+
+/// The manifest of `json`, signed by `pair`.
+fn sign_with(pair: &signature::PqdsaKeyPair, json: &[u8]) -> Result<Vec<u8>, String> {
+    let mut signed = vec![0; signature::ML_DSA_87_SIGNING.signature_len()];
+    let length = pair.sign(json, &mut signed).map_err(|_| "Could not sign the release.")?;
+    let mut manifest = format!("{SCHEME} {}\n", hex(&signed[..length])).into_bytes();
+    manifest.extend_from_slice(json);
+    Ok(manifest)
+}
+
 /// A release's manifest, its signature checked.
 struct Manifest {
     version: Version,
@@ -268,14 +346,19 @@ struct Manifest {
 }
 
 impl Manifest {
-    /// Reads a manifest: the signature in hex on the first line, and after
-    /// it the JSON that `key` must have signed, byte for byte.
+    /// Reads a manifest: the scheme and the signature on the first line,
+    /// and after it the JSON that `key` must have signed, byte for byte.
     fn read(bytes: &[u8], key: &[u8]) -> Result<Self, String> {
         const UNSIGNED: &str = "The release is not signed with OpenRP's key, so it was not taken.";
         let end = bytes.iter().position(|&byte| byte == b'\n').ok_or(UNSIGNED)?;
         let (first, signed) = (&bytes[..end], &bytes[end + 1..]);
-        let signed_with = std::str::from_utf8(first).ok().and_then(unhex).ok_or(UNSIGNED)?;
-        signature::UnparsedPublicKey::new(&signature::ED25519, key)
+        let (scheme, signed_with) = std::str::from_utf8(first).ok().and_then(tagged).ok_or(UNSIGNED)?;
+        if scheme != SCHEME {
+            return Err(format!(
+                "The release is signed in a way this version does not know ({scheme}). Get it from {DOWNLOADS}."
+            ));
+        }
+        signature::UnparsedPublicKey::new(&signature::ML_DSA_87, key)
             .verify(signed, &signed_with)
             .map_err(|_| UNSIGNED)?;
         let unreadable = "The release does not say what it holds in a way this version understands.";
@@ -409,7 +492,7 @@ fn fetch(source: &Source, release: &Release, part: &Path, said: &dyn Fn(Report))
         format!("OpenRP cannot write to the folder it runs from ({folder}): {e}. Install the newest release instead.")
     })?;
     let url = format!("{}/v{}/{}", source.releases, release.version, release.name);
-    let agent = source.agent(Duration::from_secs(30 * 60));
+    let agent = source.agent(Duration::from_mins(30));
     let mut response = agent.get(url).call().map_err(|e| format!("Could not reach GitHub for the download: {e}"))?;
     let status = response.status().as_u16();
     if status != 200 {
@@ -573,8 +656,6 @@ mod tests {
     use std::io::{BufRead as _, BufReader};
     use std::sync::Mutex;
 
-    use aws_lc_rs::signature::KeyPair as _;
-
     use super::*;
 
     fn version(text: &str) -> Version {
@@ -582,21 +663,13 @@ mod tests {
     }
 
     /// A key pair for the tests' releases.
-    fn pair() -> signature::Ed25519KeyPair {
-        signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("a seed is a key")
+    fn pair() -> signature::PqdsaKeyPair {
+        signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, &[7; 32]).expect("a seed is a key")
     }
 
-    /// A manifest as the release pipeline writes it: signature, newline, JSON.
+    /// A manifest as the release pipeline writes it.
     fn manifest(json: &str) -> Vec<u8> {
-        format!("{}\n{json}", hex(pair().sign(json.as_bytes()).as_ref())).into_bytes()
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        use std::fmt::Write as _;
-        bytes.iter().fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+        sign_with(&pair(), json.as_bytes()).expect("signed")
     }
 
     fn sha256(bytes: &[u8]) -> String {
@@ -687,13 +760,24 @@ mod tests {
         assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
     }
 
+    /// Fails until the owner has made the key releases are signed with:
+    /// a copy built without one believes no release, so it could never
+    /// update.
     #[test]
     fn the_release_key_is_a_key() {
         assert_eq!(
-            unhex(KEY).map(|key| key.len()),
-            Some(32),
-            "packaging/update-key.pub holds an Ed25519 public key in hex"
+            public_key().len(),
+            signature::ML_DSA_87_SIGNING.public_key_len(),
+            "packaging/update-key-2.pub holds no ML-DSA-87 public key. Make one, and keep the line it prints \
+             as the Actions secret UPDATE_SIGNING_KEY_2: cargo run -p openrp-core --example release-key"
         );
+    }
+
+    #[test]
+    fn keys_and_signatures_name_their_scheme() {
+        assert_eq!(tagged(" ml-dsa-87 0aFf\n"), Some(("ml-dsa-87", vec![0x0a, 0xff])));
+        assert_eq!(tagged("0aff"), None);
+        assert_eq!(tagged("ml-dsa-87 zz"), None);
         assert_eq!(unhex(" 0aFf\n"), Some(vec![0x0a, 0xff]));
         assert_eq!(unhex("0"), None);
         assert_eq!(unhex("zz"), None);
@@ -716,12 +800,16 @@ mod tests {
         forged[at] = b'9';
         assert!(Manifest::read(&forged, &key).is_err());
         // Signed, but by somebody else; and by nobody.
-        assert!(Manifest::read(&signed, &[1; 32]).is_err());
+        assert!(Manifest::read(&signed, &vec![1; key.len()]).is_err());
         assert!(Manifest::read(&signed, &[]).is_err());
         assert!(Manifest::read(json.as_bytes(), &key).is_err());
         assert!(Manifest::read(b"", &key).is_err());
         assert!(Manifest::read(b"\n", &key).is_err());
         assert!(Manifest::read(&[0xff, b'\n', 0xff], &key).is_err());
+        // The signature of the manifest before this one, and a scheme of a later one.
+        assert!(Manifest::read(format!("{}\n{json}", "ab".repeat(64)).as_bytes(), &key).is_err());
+        let later = [b"slh-dsa-256s ".as_slice(), &signed[SCHEME.len() + 1..]].concat();
+        assert!(Manifest::read(&later, &key).is_err_and(|why| why.contains("slh-dsa-256s")));
         // Signed, and not a manifest.
         assert!(Manifest::read(&manifest("[]"), &key).is_err());
         assert!(Manifest::read(&manifest(r#"{"version":"soon"}"#), &key).is_err());
@@ -733,7 +821,7 @@ mod tests {
     #[test]
     fn a_check_offers_only_what_is_newer_and_built_for_here() {
         let json = describing("1.4.0", "app.exe", b"new");
-        let source = serving(vec![("/latest/update.manifest", manifest(&json))]);
+        let source = serving(vec![("/latest/update-2.manifest", manifest(&json))]);
         let offered = check(&source, &version("1.3.9"), Some("app.exe")).expect("reachable").expect("newer");
         assert_eq!(offered.version, version("1.4.0"));
         assert_eq!(check(&source, &version("1.4.0"), Some("app.exe")), Ok(None), "the same version is no update");
@@ -745,8 +833,8 @@ mod tests {
         // No release was published yet.
         assert_eq!(check(&serving(Vec::new()), &version("1.0.0"), Some("app.exe")), Ok(None));
         // A release signed with another key is refused, newer or not.
-        let mut stranger = serving(vec![("/latest/update.manifest", manifest(&json))]);
-        stranger.key = vec![9; 32];
+        let mut stranger = serving(vec![("/latest/update-2.manifest", manifest(&json))]);
+        stranger.key = vec![9; stranger.key.len()];
         assert!(check(&stranger, &version("1.0.0"), Some("app.exe")).is_err_and(|why| why.contains("not signed")));
     }
 
@@ -755,7 +843,7 @@ mod tests {
         let fresh = vec![42_u8; 300_000];
         let json = describing("1.4.0", "app.exe", &fresh);
         let source =
-            serving(vec![("/latest/update.manifest", manifest(&json)), ("/download/v1.4.0/app.exe", fresh.clone())]);
+            serving(vec![("/latest/update-2.manifest", manifest(&json)), ("/download/v1.4.0/app.exe", fresh.clone())]);
         let target = an_app("swap");
         let folder = target.path.parent().expect("a folder").to_path_buf();
         let release = check(&source, &version("1.0.0"), Some("app.exe")).expect("reachable").expect("newer");
