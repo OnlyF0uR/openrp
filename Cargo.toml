@@ -21,6 +21,11 @@ wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std", "opentype-layout"] }
 bytemuck = "1.25.2"
 arboard = { version = "3.6.1", default-features = false }
+# The clipboard of a Wayland window: arboard reaches Wayland only through
+# XWayland, where a copy from this window never arrives. Pinned to the release
+# built on winit 0.30's smithay-client-toolkit (0.19), so it adds no second
+# copy of it; move both together.
+smithay-clipboard = { version = "=0.7.2", default-features = false, features = ["dlopen"] }
 # Attachment thumbnails. Hand-written decoders for hostile input are not worth
 # the risk; these three are fuzzed and pure Rust. zune-jpeg's features are SIMD only.
 png = "0.18.1"

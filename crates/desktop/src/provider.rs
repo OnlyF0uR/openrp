@@ -3,7 +3,7 @@
 //! Anthropic's API or an OpenAI-compatible one, with presets for well-known
 //! ones. The connect screen and the settings both show it.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -74,7 +74,7 @@ impl ProviderForm {
 
     /// Handles a key. Returns `true` when Enter in the last field asks to
     /// connect.
-    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> bool {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard) -> bool {
         if self.fields.key(event, mods, cb) {
             self.error = None;
             return false;

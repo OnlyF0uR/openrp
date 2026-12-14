@@ -278,6 +278,19 @@ cargo clippy --workspace --all-targets
 - **The window remembers** its size and whether it was maximized.
 - **Zoom** (Ctrl/Cmd + and -, Ctrl/Cmd+0 resets): everything grows or shrinks, from 50% to 200%,
   in steps of 10%; kept for the next start.
+- **The keys and the mouse you know**: in every text field Ctrl/Cmd+C, X, V and A copy, cut,
+  paste and select all (Ctrl+Insert, Shift+Insert and Shift+Delete too, on Windows and Linux);
+  Ctrl/Cmd+Z undoes, a word typed, a run of deletions or a paste at a time, and Ctrl/Cmd+Y or
+  Ctrl/Cmd+Shift+Z redoes. Text selected in the story is copied the same way. A copy with
+  nothing selected leaves the clipboard as it was, and one that fails says so. Shortcuts sit on
+  the same keys on a layout without Latin letters (Ctrl+С copies on a Russian one). **Page Up**
+  and **Page Down** scroll what is on top (the story, a library page, a form, the settings)
+  wherever the pointer is, and move the picked row a page at a time in Spotlight and the searched
+  pickers; Ctrl/Cmd+Home and End go to a story's first and latest lines. A mouse's **back and
+  forward** buttons (or Alt+← and Alt+→; Cmd+[ and Cmd+] on macOS) go between the pages you were
+  on, as in a browser: stories, chats, Home, the library pages and a record's form. Back first
+  closes whatever is open over the page (a menu, a dialog, the settings); a form left with
+  unsaved changes keeps them as its draft, and a story deleted since is passed over.
 - **Problems are shown, not lost**: a story that could not be saved or read shows as a notice
   under the header, with the data folder a click away; a model list that failed to load
   (retried by itself) says why in the model menu. Everything is also logged to `~/.openrp/desktop.log` (started anew past
@@ -328,8 +341,10 @@ cargo clippy --workspace --all-targets
   breaking including CJK, hit-testing, and the glyph atlas.
 - `markdown.rs` → `doc.rs`: a streaming-friendly Markdown parser, and laid-out documents with
   selection, links and incremental rebuilds while a reply streams. `highlight.rs` colours code.
-- `paint.rs`, `ui.rs`, `editor.rs`: drawing API, widgets and input state, text editing.
-  `color.rs`: the colour picker.
+- `paint.rs`, `ui.rs`, `editor.rs`: drawing API, widgets and input state (with the shortcuts
+  every text field shares), text editing with its undo history. `color.rs`: the colour picker.
+  `clipboard.rs`: the system clipboard (`arboard`; on Wayland the compositor's own, through
+  `smithay-clipboard`, as an X11 clipboard never reaches a Wayland window's neighbours there).
 - `chat/`: the main screen (sidebar, composer, messages, menus); `chat/home.rs` is Home;
   `chat/partner.rs` shows a chat's character (the introduction atop it, its header actions);
   `chat/stream.rs` streams replies, builds the story and chat prompts, retries failed requests and
@@ -346,7 +361,7 @@ cargo clippy --workspace --all-targets
   their arguments while they stream; `chat/names.rs`: telling characters apart by name;
   `chat/turns.rs`: editing, regenerating, swiping (replies and greetings) and deleting turns;
   `chat/impersonate.rs`: Write for me; `chat/export.rs`: stories as text;
-  `chat/notice.rs`: notices.
+  `chat/notice.rs`: notices; `chat/history.rs`: the pages gone back and forward between.
 - `form.rs`: text fields for forms (focus, selection, keys).
 - `platform.rs`: OS integration (browser, file manager, the native open and save dialogs).
 - `theme.rs`: the colour schemes, sizes and text styles.

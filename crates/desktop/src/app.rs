@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use openrp_core::update;
 use openrp_core::{
     Character, Client, Config, Error, InputItem, Library, LoreEntry, Model, Persona, Portraits, ResponseRequest, Role,
@@ -23,7 +23,7 @@ use openrp_core::{
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
-use winit::keyboard::Key;
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, Theme, UserAttentionType, Window};
 
 use crate::chat::{self, Chat, GenerateJob, Reasoning, ReasoningView, ReviewJob, SendJob};
@@ -38,7 +38,7 @@ use crate::settings::Provider;
 use crate::text::{Fonts, GlyphAtlas};
 use crate::theme::{Palette, Scheme};
 use crate::titlebar::{self, Command, Grab};
-use crate::ui::{Ui, copy, primary};
+use crate::ui::{Ui, latin, primary};
 
 /// Length of the cross-fade when the colour scheme changes.
 const THEME_FADE_SECS: f32 = 0.25;
@@ -326,7 +326,7 @@ pub struct App {
     images: ImageAtlas,
     instances: Vec<Instance>,
     proxy: EventLoopProxy<WorkerEvent>,
-    clipboard: Option<Clipboard>,
+    clipboard: Clipboard,
     ui: Ui,
     start: Instant,
     last_frame: Instant,
@@ -454,6 +454,7 @@ impl App {
         };
         problems.into_iter().for_each(&report);
         let now = Instant::now();
+        let clipboard = Clipboard::new(display.clone());
         let mut app = Self {
             window,
             display,
@@ -467,7 +468,7 @@ impl App {
             images: ImageAtlas::default(),
             instances: Vec::new(),
             proxy,
-            clipboard: None,
+            clipboard,
             ui: Ui::default(),
             start: now,
             last_frame: now,
@@ -734,6 +735,15 @@ impl App {
                     self.ui.released = true;
                 }
             }
+            // A mouse's side buttons go back and forward between pages.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: button @ (MouseButton::Back | MouseButton::Forward),
+                ..
+            } => {
+                let Screen::Chat(chat) = &mut self.screen else { return };
+                chat.travel(button == MouseButton::Forward, &mut actions);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (dx, dy) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x * 100.0, y * 100.0),
@@ -744,7 +754,24 @@ impl App {
                 self.ui.scroll -= dy;
                 self.ui.scroll_x -= dx;
             }
-            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { mut event, is_synthetic: false, .. }
+                if event.state == ElementState::Pressed =>
+            {
+                // A shortcut is the same key on a layout without Latin
+                // letters (not with Alt: Ctrl+Alt is AltGr, which types).
+                if primary(self.ui.mods)
+                    && !self.ui.mods.alt_key()
+                    && let Some(key) = latin(&event.logical_key, event.physical_key)
+                {
+                    event.logical_key = key;
+                }
+                // Page Up and Down scroll whatever page is on top; a list
+                // with a picked row moves the pick instead (see its keys).
+                match event.logical_key {
+                    Key::Named(NamedKey::PageUp) => self.ui.page -= 1.0,
+                    Key::Named(NamedKey::PageDown) => self.ui.page += 1.0,
+                    _ => {}
+                }
                 if primary(self.ui.mods)
                     && let Some(zoom) = zoomed(self.zoom, &event.logical_key)
                 {
@@ -849,6 +876,11 @@ impl App {
     fn apply(&mut self, actions: Vec<Action>) {
         for action in actions {
             self.run(action);
+        }
+        // A copy or paste that failed, in a key press or an action.
+        if let Some(text) = self.clipboard.take_problem() {
+            log::error(text.clone());
+            self.problem(text);
         }
     }
 
@@ -1083,7 +1115,7 @@ impl App {
                     }
                 }
             },
-            Action::Copy(text) => copy(&mut self.clipboard, &text),
+            Action::Copy(text) => self.clipboard.copy(&text),
             Action::Attention if !self.ui.focused => {
                 self.window.request_user_attention(Some(UserAttentionType::Informational));
             }

@@ -1,7 +1,7 @@
 //! The settings, a modal with a page per section down its left:
 //! appearance, models, usage, the provider and data, and the app itself.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
@@ -115,13 +115,7 @@ impl SettingsView {
     }
 
     /// Keyboard input for the provider form, on its tab.
-    pub fn key(
-        &mut self,
-        event: &KeyEvent,
-        mods: ModifiersState,
-        cb: &mut Option<Clipboard>,
-        actions: &mut Vec<Action>,
-    ) {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard, actions: &mut Vec<Action>) {
         if self.tab == Tab::Provider && self.form.key(event, mods, cb) {
             self.form.connect(actions);
         }
@@ -190,6 +184,7 @@ impl SettingsView {
         // The page, scrolling beside them.
         let area = Rect::new(card.x + NAV + 1.0, card.y + 1.0, card.w - NAV - 2.0, card.h - 2.0);
         let (x, width) = (area.x + 32.0, area.w - 64.0);
+        self.scroll.page(ui, area);
         let offset = self.scroll.update(ui, ui.hovered(area));
         let clip = p.push_clip(area);
         let (name, _, about) = self.tab.label();

@@ -8,7 +8,7 @@
 //! the cast panel) and the story's Direction, and lists its Memories. But
 //! for a persona saved from it, what it changes belongs to the story only.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use openrp_core::{CastMember, Creativity, Direction, Error, Length, Player, ToolCall, new_id, rename};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -380,6 +380,12 @@ impl Chat {
         self.character_form.as_mut().filter(|f| f.conversation == current)
     }
 
+    /// Whether a dialog is open over the story (a new story's own form is
+    /// the page, not one).
+    pub(super) fn dialog_open(&mut self) -> bool {
+        self.character_form().is_some_and(|f| f.editing)
+    }
+
     /// Opens the player form for a new story that needs one, and drops a
     /// stale one: from another conversation, or for a player now known.
     pub(super) fn sync_character_form(&mut self) {
@@ -691,7 +697,7 @@ impl Chat {
         &mut self,
         event: &KeyEvent,
         mods: ModifiersState,
-        cb: &mut Option<Clipboard>,
+        cb: &mut Clipboard,
         actions: &mut Vec<Action>,
     ) {
         let primary = primary(mods);
@@ -919,6 +925,7 @@ impl Chat {
             form.scroll += ui.scroll;
             ui.scroll = 0.0;
         }
+        form.scroll += ui.paged(view);
         form.scroll = form.scroll.clamp(0.0, height - card_h);
         let scroll = form.scroll.round();
         // Content scrolled out of sight must not react: away from the view,
@@ -1210,6 +1217,7 @@ impl Chat {
         if ui.hovered(list) {
             form.scroll += ui.scroll;
         }
+        form.scroll += ui.paged(list);
         form.scroll = form.scroll.clamp(0.0, (content_h - list_h).max(0.0));
         let in_list = list.contains(ui.mouse);
         let clip = p.push_clip(Rect::new(list.x - 2.0, list.y, list.w + 4.0, list.h));

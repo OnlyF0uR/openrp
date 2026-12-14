@@ -5,7 +5,7 @@
 //! by name, then by the user's comment (shown beside them), then by
 //! description.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use openrp_core::{Model, SearchHit};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -23,6 +23,8 @@ use crate::ui::{Ui, edit_key, keycap};
 const DEBOUNCE: f32 = 0.18;
 /// Height of a result row.
 const ROW_H: f32 = 40.0;
+/// Rows Page Up and Page Down move the selection by.
+const PAGE: usize = 8;
 /// Height of a group's heading.
 const GROUP_H: f32 = 26.0;
 /// Most results per group.
@@ -309,7 +311,7 @@ impl Spotlight {
     }
 
     /// Keyboard input.
-    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> Outcome {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard) -> Outcome {
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => return Outcome::Close,
             Key::Character(c) if c.eq_ignore_ascii_case("k") && (mods.control_key() || mods.super_key()) => {
@@ -322,6 +324,11 @@ impl Spotlight {
                 self.selected = (self.selected + 1).min(self.picks.len().saturating_sub(1));
             }
             Key::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
+            // A page of rows at a time.
+            Key::Named(NamedKey::PageDown) => {
+                self.selected = (self.selected + PAGE).min(self.picks.len().saturating_sub(1));
+            }
+            Key::Named(NamedKey::PageUp) => self.selected = self.selected.saturating_sub(PAGE),
             Key::Named(NamedKey::Tab) => {
                 self.selected = if mods.shift_key() {
                     self.selected.saturating_sub(1)

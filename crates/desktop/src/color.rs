@@ -5,7 +5,7 @@
 //! and every change applies at once. A colour too dark or too light to read
 //! on the scheme is shown lighter or deeper (see [`theme::legible`]).
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -111,7 +111,7 @@ impl ColorPicker {
 
     /// A key while it is open: Enter or Esc closes it, anything else edits
     /// the hex field, which applies once it holds a colour.
-    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> Pick {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard) -> Pick {
         if let Key::Named(NamedKey::Enter | NamedKey::Escape) = &event.logical_key {
             return Pick::Close;
         }

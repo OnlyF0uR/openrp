@@ -392,8 +392,10 @@ impl Chat {
             .collect();
         let max_scroll = (content_h - view.h).max(0.0);
 
-        if ui.hovered(view) && ui.scroll != 0.0 {
-            self.scroll_target = (self.scroll_target + ui.scroll).clamp(0.0, max_scroll);
+        // The wheel over the messages, or Page Up and Down wherever the pointer is.
+        let moved = if ui.hovered(view) { ui.scroll } else { 0.0 } + ui.paged(view);
+        if moved != 0.0 {
+            self.scroll_target = (self.scroll_target + moved).clamp(0.0, max_scroll);
             self.stick_to_bottom = self.scroll_target >= max_scroll - 1.0;
         }
         // Dragging a selection past the edges scrolls (not once the pointer
@@ -832,6 +834,8 @@ impl Chat {
                         _ => Some((pos, pos)),
                     };
                     self.dragging = ui.clicks == 1;
+                    // One selection at a time: a copy takes this one.
+                    self.composer.set_cursor(self.composer.cursor(), false);
                 }
                 _ => self.selection = None,
             }

@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::CursorIcon;
 
 use crate::editor::Editor;
@@ -34,6 +34,9 @@ pub struct Ui {
     pub scroll: f32,
     /// Accumulated sideways wheel movement; positive scrolls right.
     pub scroll_x: f32,
+    /// Pages the keyboard asked to scroll by (Page Up and Down), negative
+    /// up; the view that holds the keys takes them with [`Ui::paged`].
+    pub page: f32,
     /// Keyboard modifiers.
     pub mods: ModifiersState,
     /// Seconds since the previous frame.
@@ -85,6 +88,19 @@ impl Ui {
         self.released = false;
         self.scroll = 0.0;
         self.scroll_x = 0.0;
+        self.page = 0.0;
+    }
+
+    /// How far the keyboard asked the view in `rect` to scroll: most of
+    /// its height for each Page Up or Down. Taken once a frame, by the
+    /// first view to ask that no overlay covers, so the topmost page gets
+    /// it wherever the pointer is.
+    pub fn paged(&mut self, rect: Rect) -> f32 {
+        let middle = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+        if self.page == 0.0 || self.blocker.is_some_and(|b| b.contains(middle)) {
+            return 0.0;
+        }
+        std::mem::take(&mut self.page) * (rect.h * 0.85).max(40.0)
     }
 
     /// Whether the mouse is over `rect` and not over an overlay.
@@ -337,6 +353,14 @@ pub struct Scroll {
 }
 
 impl Scroll {
+    /// Takes the keyboard's Page Up and Down for the view in `rect`.
+    pub fn page(&mut self, ui: &mut Ui, rect: Rect) {
+        let by = ui.paged(rect);
+        if by != 0.0 {
+            self.target = (self.target + by).clamp(0.0, self.max);
+        }
+    }
+
     /// Takes the wheel (when `hovered`) and returns the offset to draw at.
     pub fn update(&mut self, ui: &mut Ui, hovered: bool) -> f32 {
         if hovered && ui.scroll != 0.0 {
@@ -448,21 +472,6 @@ pub fn segmented(p: &mut Painter, ui: &mut Ui, rect: Rect, labels: &[&str], sele
     clicked
 }
 
-/// Opens the clipboard lazily; `None` when the platform has none.
-fn clipboard(slot: &mut Option<Clipboard>) -> Option<&mut Clipboard> {
-    if slot.is_none() {
-        *slot = Clipboard::new().ok();
-    }
-    slot.as_mut()
-}
-
-/// Copies `text` to the system clipboard, ignoring failures.
-pub fn copy(slot: &mut Option<Clipboard>, text: &str) {
-    if let Some(cb) = clipboard(slot) {
-        let _ = cb.set_text(text);
-    }
-}
-
 /// Moves `editor`'s caret one visual line up or down in `layout` (its text
 /// as drawn), to the start or end past the first or last line.
 pub fn move_line(editor: &mut Editor, layout: &TextLayout, up: bool, select: bool) {
@@ -486,16 +495,162 @@ pub fn primary(mods: ModifiersState) -> bool {
     if cfg!(target_os = "macos") { mods.super_key() } else { mods.control_key() }
 }
 
+/// What a key press asks of a text, beyond typing in it and moving about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    /// Copy the selection.
+    Copy,
+    /// Copy the selection and delete it.
+    Cut,
+    /// Insert the clipboard's text.
+    Paste,
+    /// Select everything.
+    SelectAll,
+    /// Take back the last change.
+    Undo,
+    /// Make the change last undone again.
+    Redo,
+}
+
+/// The shortcut `key` is while `mods` are held: the platform's
+/// shortcuts (with Cmd on macOS, Ctrl elsewhere: A, C, X, V, Z, and Y or
+/// Shift+Z to redo), the keys Windows and Linux had before them
+/// (Ctrl+Insert, Shift+Insert, Shift+Delete), and a keyboard's own Copy,
+/// Cut, Paste, Undo and Redo keys.
+#[must_use]
+pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Shortcut> {
+    let (primary, shift) = (primary(mods), mods.shift_key());
+    let pc = !cfg!(target_os = "macos");
+    match key {
+        Key::Named(NamedKey::Copy) => Some(Shortcut::Copy),
+        Key::Named(NamedKey::Cut) => Some(Shortcut::Cut),
+        Key::Named(NamedKey::Paste) => Some(Shortcut::Paste),
+        Key::Named(NamedKey::Undo) => Some(Shortcut::Undo),
+        Key::Named(NamedKey::Redo) => Some(Shortcut::Redo),
+        Key::Named(NamedKey::Insert) if pc && primary && !shift => Some(Shortcut::Copy),
+        Key::Named(NamedKey::Insert) if pc && shift && !primary => Some(Shortcut::Paste),
+        Key::Named(NamedKey::Delete) if pc && shift && !primary => Some(Shortcut::Cut),
+        Key::Character(c) if primary => match c.to_ascii_lowercase().as_str() {
+            "a" => Some(Shortcut::SelectAll),
+            "c" => Some(Shortcut::Copy),
+            "x" => Some(Shortcut::Cut),
+            "v" => Some(Shortcut::Paste),
+            "z" if shift => Some(Shortcut::Redo),
+            "z" => Some(Shortcut::Undo),
+            "y" => Some(Shortcut::Redo),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `key` goes back (`false`) or forward (`true`) between pages:
+/// Alt+Left and Alt+Right (Cmd+[ and Cmd+] on macOS, where Alt and an
+/// arrow move by words), or a keyboard's own Back and Forward keys.
+#[must_use]
+pub fn travel(key: &Key, mods: ModifiersState) -> Option<bool> {
+    let mac = cfg!(target_os = "macos");
+    let alt = mods.alt_key() && !mods.control_key() && !mods.shift_key() && !mods.super_key();
+    match key {
+        Key::Named(NamedKey::BrowserBack) => Some(false),
+        Key::Named(NamedKey::BrowserForward) => Some(true),
+        Key::Named(NamedKey::ArrowLeft) if !mac && alt => Some(false),
+        Key::Named(NamedKey::ArrowRight) if !mac && alt => Some(true),
+        Key::Character(c) if mac && mods.super_key() && c == "[" => Some(false),
+        Key::Character(c) if mac && mods.super_key() && c == "]" => Some(true),
+        _ => None,
+    }
+}
+
+/// The key a shortcut means on a layout that types no Latin letters: the
+/// one a US keyboard has there (`c` for Ctrl+С on a Russian layout), as
+/// browsers read it. `None` when what the layout types is ASCII already,
+/// which is then the shortcut: Dvorak and AZERTY keep their own places.
+#[must_use]
+pub fn latin(key: &Key, physical: PhysicalKey) -> Option<Key> {
+    let Key::Character(typed) = key else {
+        return None;
+    };
+    if typed.is_empty() || typed.chars().any(|c| c.is_ascii()) {
+        return None;
+    }
+    let PhysicalKey::Code(code) = physical else {
+        return None;
+    };
+    let latin = match code {
+        KeyCode::KeyA => "a",
+        KeyCode::KeyB => "b",
+        KeyCode::KeyC => "c",
+        KeyCode::KeyD => "d",
+        KeyCode::KeyE => "e",
+        KeyCode::KeyF => "f",
+        KeyCode::KeyG => "g",
+        KeyCode::KeyH => "h",
+        KeyCode::KeyI => "i",
+        KeyCode::KeyJ => "j",
+        KeyCode::KeyK => "k",
+        KeyCode::KeyL => "l",
+        KeyCode::KeyM => "m",
+        KeyCode::KeyN => "n",
+        KeyCode::KeyO => "o",
+        KeyCode::KeyP => "p",
+        KeyCode::KeyQ => "q",
+        KeyCode::KeyR => "r",
+        KeyCode::KeyS => "s",
+        KeyCode::KeyT => "t",
+        KeyCode::KeyU => "u",
+        KeyCode::KeyV => "v",
+        KeyCode::KeyW => "w",
+        KeyCode::KeyX => "x",
+        KeyCode::KeyY => "y",
+        KeyCode::KeyZ => "z",
+        KeyCode::Digit0 => "0",
+        KeyCode::Minus => "-",
+        KeyCode::Equal => "=",
+        KeyCode::Comma => ",",
+        KeyCode::BracketLeft => "[",
+        KeyCode::BracketRight => "]",
+        _ => return None,
+    };
+    Some(Key::Character(latin.into()))
+}
+
 /// Applies standard text-editing keys to `editor`. Returns `false` when the
 /// key is not an editing key, so the caller may handle it.
 ///
 /// Enter is never handled here; callers decide between submit and newline.
-pub fn edit_key(editor: &mut Editor, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> bool {
+pub fn edit_key(editor: &mut Editor, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard) -> bool {
+    edit(editor, &event.logical_key, event.text.as_deref(), mods, cb)
+}
+
+/// [`edit_key`], by what it reads of the key press: the key and the text
+/// it types.
+pub fn edit(editor: &mut Editor, key: &Key, text: Option<&str>, mods: ModifiersState, cb: &mut Clipboard) -> bool {
     let mac = cfg!(target_os = "macos");
     let primary = primary(mods);
     let word = if mac { mods.alt_key() } else { mods.control_key() };
     let shift = mods.shift_key();
-    match &event.logical_key {
+    // Shift+Delete cuts a selection; with none it deletes, as Delete does.
+    let deletes = *key == Key::Named(NamedKey::Delete) && editor.selection().is_empty();
+    if let Some(shortcut) = shortcut(key, mods).filter(|_| !deletes) {
+        match shortcut {
+            Shortcut::SelectAll => editor.select_all(),
+            Shortcut::Copy => cb.copy(editor.selected_text()),
+            Shortcut::Cut => {
+                cb.copy(editor.selected_text());
+                editor.insert("");
+            }
+            Shortcut::Paste => {
+                if let Some(text) = cb.paste() {
+                    editor.insert(&text);
+                }
+            }
+            Shortcut::Undo => _ = editor.undo(),
+            Shortcut::Redo => _ = editor.redo(),
+        }
+        return true;
+    }
+    match key {
         Key::Named(NamedKey::Enter) => return false,
         Key::Named(NamedKey::Backspace) => editor.backspace(word),
         Key::Named(NamedKey::Delete) => editor.delete(word),
@@ -505,18 +660,7 @@ pub fn edit_key(editor: &mut Editor, event: &KeyEvent, mods: ModifiersState, cb:
         Key::Named(NamedKey::ArrowRight) => editor.right(word, shift),
         Key::Named(NamedKey::Home) => editor.home(shift),
         Key::Named(NamedKey::End) => editor.end(shift),
-        Key::Character(c) if primary && c.eq_ignore_ascii_case("a") => editor.select_all(),
-        Key::Character(c) if primary && c.eq_ignore_ascii_case("c") => copy(cb, editor.selected_text()),
-        Key::Character(c) if primary && c.eq_ignore_ascii_case("x") => {
-            copy(cb, editor.selected_text());
-            editor.insert("");
-        }
-        Key::Character(c) if primary && c.eq_ignore_ascii_case("v") => {
-            if let Some(text) = clipboard(cb).and_then(|cb| cb.get_text().ok()) {
-                editor.insert(&text);
-            }
-        }
-        _ => match &event.text {
+        _ => match text {
             // Ctrl+Alt is AltGr on Windows/Linux and produces real characters.
             Some(text) if !primary || mods.alt_key() => editor.insert(text),
             _ => return false,
@@ -527,7 +671,12 @@ pub fn edit_key(editor: &mut Editor, event: &KeyEvent, mods: ModifiersState, cb:
 
 #[cfg(test)]
 mod tests {
-    use super::{Scroll, Ui, icon};
+    use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+
+    use super::{Scroll, Shortcut, Ui, edit, icon, latin, shortcut, travel};
+    use crate::clipboard::Clipboard;
+    use crate::editor::Editor;
+    use crate::paint::Rect;
     use crate::text::{FontId, Fonts, TextLayout};
     use crate::theme;
 
@@ -569,5 +718,141 @@ mod tests {
             let layout = TextLayout::new(&fonts, &glyph.to_string(), theme::icon(16.0), None, 1.0);
             assert!((layout.width() - 16.0).abs() < 0.5, "{:x}: {}", u32::from(glyph), layout.width());
         }
+    }
+
+    /// The modifier of the platform's shortcuts.
+    const PRIMARY: ModifiersState =
+        if cfg!(target_os = "macos") { ModifiersState::SUPER } else { ModifiersState::CONTROL };
+
+    fn letter(c: &str) -> Key {
+        Key::Character(c.into())
+    }
+
+    #[test]
+    fn shortcuts_copy_paste_undo_and_redo() {
+        let none = ModifiersState::empty();
+        let shift = ModifiersState::SHIFT;
+        for (key, mods, expected) in [
+            ("c", PRIMARY, Some(Shortcut::Copy)),
+            ("C", PRIMARY, Some(Shortcut::Copy)),
+            ("x", PRIMARY, Some(Shortcut::Cut)),
+            ("v", PRIMARY, Some(Shortcut::Paste)),
+            ("a", PRIMARY, Some(Shortcut::SelectAll)),
+            ("z", PRIMARY, Some(Shortcut::Undo)),
+            ("y", PRIMARY, Some(Shortcut::Redo)),
+            ("Z", PRIMARY | shift, Some(Shortcut::Redo)),
+            ("c", none, None),
+            ("y", shift, None),
+            ("k", PRIMARY, None),
+        ] {
+            assert_eq!(shortcut(&letter(key), mods), expected, "{key} with {mods:?}");
+        }
+        assert_eq!(shortcut(&Key::Named(NamedKey::Copy), none), Some(Shortcut::Copy), "a keyboard's Copy key");
+        if !cfg!(target_os = "macos") {
+            let insert = Key::Named(NamedKey::Insert);
+            assert_eq!(shortcut(&insert, PRIMARY), Some(Shortcut::Copy));
+            assert_eq!(shortcut(&insert, shift), Some(Shortcut::Paste));
+            assert_eq!(shortcut(&Key::Named(NamedKey::Delete), shift), Some(Shortcut::Cut));
+            assert_eq!(shortcut(&insert, none), None);
+        }
+    }
+
+    #[test]
+    fn shortcuts_are_found_on_layouts_without_latin_letters() {
+        let key = |code| PhysicalKey::Code(code);
+        // Russian: the C key types a Cyrillic es, the Z key a ya.
+        assert_eq!(latin(&letter("с"), key(KeyCode::KeyC)), Some(letter("c")));
+        assert_eq!(latin(&letter("Я"), key(KeyCode::KeyZ)), Some(letter("z")));
+        assert_eq!(latin(&letter("х"), key(KeyCode::BracketLeft)), Some(letter("[")));
+        // A layout that types ASCII keeps its own places: Dvorak's J is on the C key.
+        assert_eq!(latin(&letter("j"), key(KeyCode::KeyC)), None);
+        assert_eq!(latin(&Key::Named(NamedKey::Enter), key(KeyCode::Enter)), None);
+        assert_eq!(latin(&letter("с"), key(KeyCode::F1)), None);
+    }
+
+    #[test]
+    fn back_and_forward_keys() {
+        let (left, right) = (Key::Named(NamedKey::ArrowLeft), Key::Named(NamedKey::ArrowRight));
+        assert_eq!(travel(&Key::Named(NamedKey::BrowserBack), ModifiersState::empty()), Some(false));
+        assert_eq!(travel(&Key::Named(NamedKey::BrowserForward), ModifiersState::empty()), Some(true));
+        assert_eq!(travel(&left, ModifiersState::empty()), None);
+        if cfg!(target_os = "macos") {
+            assert_eq!(travel(&letter("["), ModifiersState::SUPER), Some(false));
+            assert_eq!(travel(&letter("]"), ModifiersState::SUPER), Some(true));
+            assert_eq!(travel(&left, ModifiersState::ALT), None, "Alt and an arrow move by words there");
+        } else {
+            assert_eq!(travel(&left, ModifiersState::ALT), Some(false));
+            assert_eq!(travel(&right, ModifiersState::ALT), Some(true));
+            assert_eq!(travel(&left, ModifiersState::ALT | ModifiersState::SHIFT), None);
+            assert_eq!(travel(&left, ModifiersState::CONTROL), None, "that moves by words");
+        }
+    }
+
+    #[test]
+    fn editing_keys_reach_the_clipboard_and_the_history() {
+        let none = ModifiersState::empty();
+        let mut cb = Clipboard::default();
+        let mut editor = Editor::default();
+        for c in ["I", " ", "k", "n", "o", "c", "k"] {
+            assert!(edit(&mut editor, &letter(c), Some(c), none, &mut cb));
+        }
+        // Copying with nothing selected keeps what the clipboard held.
+        cb.copy("kept");
+        assert!(edit(&mut editor, &letter("c"), None, PRIMARY, &mut cb));
+        assert!(edit(&mut editor, &letter("x"), None, PRIMARY, &mut cb));
+        assert_eq!((cb.paste().as_deref(), editor.text()), (Some("kept"), "I knock"));
+        // Select all, cut, paste twice, then undo and redo it.
+        assert!(edit(&mut editor, &letter("a"), None, PRIMARY, &mut cb));
+        assert!(edit(&mut editor, &letter("x"), None, PRIMARY, &mut cb));
+        assert_eq!((cb.paste().as_deref(), editor.text()), (Some("I knock"), ""));
+        assert!(edit(&mut editor, &letter("v"), None, PRIMARY, &mut cb));
+        assert!(edit(&mut editor, &letter("v"), None, PRIMARY, &mut cb));
+        assert_eq!(editor.text(), "I knockI knock");
+        assert!(edit(&mut editor, &letter("z"), None, PRIMARY, &mut cb));
+        assert_eq!(editor.text(), "I knock");
+        assert!(edit(&mut editor, &letter("y"), None, PRIMARY, &mut cb));
+        assert_eq!(editor.text(), "I knockI knock");
+        assert!(edit(&mut editor, &letter("z"), None, PRIMARY, &mut cb));
+        assert!(edit(&mut editor, &letter("Z"), None, PRIMARY | ModifiersState::SHIFT, &mut cb));
+        assert_eq!(editor.text(), "I knockI knock");
+        // A shortcut's own text is never typed, and other keys are the caller's.
+        assert!(!edit(&mut editor, &letter("k"), Some("k"), PRIMARY, &mut cb));
+        assert!(!edit(&mut editor, &Key::Named(NamedKey::Enter), None, none, &mut cb));
+        assert_eq!(editor.text(), "I knockI knock");
+        if !cfg!(target_os = "macos") {
+            // Shift+Delete cuts a selection, and deletes a character without one.
+            editor.home(false);
+            let delete = Key::Named(NamedKey::Delete);
+            assert!(edit(&mut editor, &delete, None, ModifiersState::SHIFT, &mut cb));
+            assert_eq!((cb.paste().as_deref(), editor.text()), (Some("I knock"), " knockI knock"));
+            editor.select_all();
+            assert!(edit(&mut editor, &delete, None, ModifiersState::SHIFT, &mut cb));
+            assert_eq!((cb.paste().as_deref(), editor.text()), (Some(" knockI knock"), ""));
+        }
+    }
+
+    #[test]
+    fn page_keys_go_to_the_view_no_overlay_covers() {
+        let mut ui = Ui::default();
+        let (page, modal) = (Rect::new(0.0, 0.0, 400.0, 600.0), Rect::new(100.0, 100.0, 200.0, 200.0));
+        assert!(ui.paged(page).abs() < f32::EPSILON, "no key was pressed");
+        ui.page = 1.0;
+        ui.blocker = Some(page);
+        assert!(ui.paged(page).abs() < f32::EPSILON, "covered: the keys are not its");
+        ui.blocker = None;
+        assert!((ui.paged(modal) - 170.0).abs() < f32::EPSILON, "most of its height");
+        assert!(ui.paged(page).abs() < f32::EPSILON, "taken once");
+        // A scrolled view eases to it, never past its end.
+        let mut scroll = Scroll::default();
+        ui.begin(0.016, 0.0);
+        scroll.finish(&mut ui, 1000.0, 600.0);
+        ui.page = 2.0;
+        scroll.page(&mut ui, page);
+        for _ in 0..200 {
+            scroll.update(&mut ui, false);
+        }
+        assert!((scroll.update(&mut ui, false) - 400.0).abs() < f32::EPSILON);
+        ui.end();
+        assert!(ui.page.abs() < f32::EPSILON);
     }
 }

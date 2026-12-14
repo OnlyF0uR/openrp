@@ -177,7 +177,7 @@ fn frame(
 
 /// A story two turns in: a world with a picture, a cast of three (one
 /// elsewhere), the user's character and a scene.
-fn story(dir: &Path) -> Chat {
+pub(super) fn story(dir: &Path) -> Chat {
     let speak = |id: &str, messages: serde_json::Value| ToolResult {
         call: ToolCall {
             call_id: id.into(),
@@ -271,7 +271,7 @@ const PEOPLE: [(&str, [f32; 3], [f32; 3]); 4] = [
 
 /// The library the chat snapshots draw from: characters with portraits
 /// (one starred), a world and a starred persona.
-fn library(chat: &mut Chat, dir: &Path) {
+pub(super) fn library(chat: &mut Chat, dir: &Path) {
     let character = |id: &str, name: &str, description: &str, portrait: &str, favorite| Character {
         id: id.into(),
         name: name.into(),

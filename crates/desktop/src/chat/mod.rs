@@ -16,6 +16,7 @@ mod cast;
 mod composer;
 mod dialog;
 pub mod export;
+mod history;
 mod home;
 mod impersonate;
 mod menu;
@@ -32,7 +33,7 @@ mod turns;
 
 use std::sync::atomic::Ordering;
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use openrp_core::{
     CastMember, Direction, Error, Mode, Model, Partner, Player, Role, Session, SessionSummary, StoredMessage,
     Story as StoryFile, Usage, new_id, unix_now,
@@ -50,10 +51,11 @@ use crate::settings::{Provider, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
 use crate::theme::{self, Scheme};
-use crate::ui::{Ui, copy, edit_key, id, move_line, primary};
+use crate::ui::{Shortcut, Ui, edit_key, id, move_line, primary, shortcut, travel};
 
 use composer::Command;
 pub use dialog::GenerateJob;
+use history::{History, Place};
 use notice::Notice;
 use stream::{ActiveStream, Retry, Review};
 pub use stream::{ReviewJob, SendJob, request_shape};
@@ -772,6 +774,8 @@ pub struct Chat {
     /// How far the cast panel is scrolled, and how tall its content was.
     cast_scroll: f32,
     cast_content_h: f32,
+    /// The pages shown before this one, to go back to, and after.
+    history: History,
 }
 
 impl Chat {
@@ -827,6 +831,7 @@ impl Chat {
             play_character: String::new(),
             impersonation: None,
             spotlight: None,
+            history: History::default(),
             cast_open: None,
             cast_scroll: 0.0,
             cast_content_h: 0.0,
@@ -1367,6 +1372,86 @@ impl Chat {
         self.request_reply(id, actions);
     }
 
+    /// The page showing.
+    fn place(&self) -> Place {
+        match self.page {
+            Page::Chat => Place::Story(self.current),
+            Page::Library(kind) => Place::Library(kind, self.library.form_id().map(str::to_owned)),
+        }
+    }
+
+    /// Tells the history where the user is, when that changed.
+    fn track(&mut self) {
+        let same = match (self.history.here(), self.page) {
+            (Some(Place::Story(id)), Page::Chat) => *id == self.current,
+            (Some(Place::Library(was, form)), Page::Library(kind)) => {
+                *was == kind && form.as_deref() == self.library.form_id()
+            }
+            _ => false,
+        };
+        if !same {
+            self.history.visit(self.place());
+        }
+    }
+
+    /// Closes what is open over the page, topmost first, as Esc does: the
+    /// search, a menu, the settings, a title being typed, a dialog, replies
+    /// being edited. Returns whether anything was open; with `keep` it
+    /// only says so.
+    fn dismiss(&mut self, keep: bool) -> bool {
+        let story = self.page == Page::Chat;
+        if self.spotlight.is_some() {
+            self.spotlight = self.spotlight.take().filter(|_| keep);
+        } else if self.menu.is_some() {
+            if !keep {
+                self.close_menu();
+            }
+        } else if self.settings_open {
+            self.settings_open = keep;
+        } else if self.title_edit.is_some() {
+            self.title_edit = self.title_edit.take().filter(|_| keep);
+        } else if story && self.dialog_open() {
+            self.character_form = self.character_form.take().filter(|_| keep);
+        } else if story && self.turn_edit().is_some() {
+            self.turn_edit = self.turn_edit.take().filter(|_| keep);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Goes back to the page shown before this one, or `forward` again to
+    /// the one gone back from: a mouse's side buttons, Alt+Left and
+    /// Alt+Right. Back first closes whatever is open over the page, and
+    /// forward waits for it to be closed; a story or record deleted since
+    /// is passed over.
+    pub fn travel(&mut self, forward: bool, actions: &mut Vec<Action>) {
+        if self.dismiss(forward) {
+            return;
+        }
+        self.track();
+        let mut history = std::mem::take(&mut self.history);
+        let place = history.step(forward, |place| match place {
+            Place::Story(id) => self.conversations.iter().any(|c| c.id == *id),
+            Place::Library(_, None) => true,
+            Place::Library(kind, Some(id)) => self.library.has_form(*kind, id),
+        });
+        self.history = history;
+        match place {
+            Some(Place::Story(id)) => self.open(id, actions),
+            Some(Place::Library(kind, record)) => {
+                self.show(Page::Library(kind));
+                match record {
+                    Some(id) => self.library.open_form(kind, &id),
+                    None => self.library.close_form(),
+                }
+            }
+            None => return,
+        }
+        // Where that led, should the page have changed since it was left.
+        self.history.arrive(self.place());
+    }
+
     /// Opens the settings over the page, or closes them.
     fn toggle_settings(&mut self) {
         self.menu = None;
@@ -1572,14 +1657,13 @@ impl Chat {
     }
 
     /// Keyboard input.
-    pub fn key(
-        &mut self,
-        event: &KeyEvent,
-        mods: ModifiersState,
-        cb: &mut Option<Clipboard>,
-        actions: &mut Vec<Action>,
-    ) {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard, actions: &mut Vec<Action>) {
         let primary = primary(mods);
+        // Back and forward between pages, as a mouse's side buttons go.
+        if let Some(forward) = travel(&event.logical_key, mods) {
+            self.travel(forward, actions);
+            return;
+        }
         if let Some(spotlight) = &mut self.spotlight {
             match spotlight.key(event, mods, cb) {
                 Outcome::Pick(pick) => self.apply_pick(pick, actions),
@@ -1630,11 +1714,12 @@ impl Chat {
                 }
             }
             // Copy a message selection; otherwise the composer handles it.
-            Key::Character(c)
-                if primary && is(c, "c") && self.composer.selection().is_empty() && self.selection.is_some() =>
+            key if shortcut(key, mods) == Some(Shortcut::Copy)
+                && self.composer.selection().is_empty()
+                && self.selection.is_some() =>
             {
                 if let Some(text) = self.selected_text() {
-                    copy(cb, &text);
+                    cb.copy(&text);
                 }
             }
             // Enter runs the picked slash command, Tab completes it.
@@ -1657,6 +1742,11 @@ impl Chat {
             {
                 self.swipe_key(*key == NamedKey::ArrowRight, actions);
             }
+            // The story's first and latest lines, from the keyboard.
+            Key::Named(NamedKey::Home) if primary => {
+                (self.scroll_target, self.stick_to_bottom) = (0.0, false);
+            }
+            Key::Named(NamedKey::End) if primary => self.stick_to_bottom = true,
             Key::Named(NamedKey::Enter) if mods.shift_key() => self.composer.insert("\n"),
             Key::Named(NamedKey::Enter) => self.send(actions),
             Key::Named(NamedKey::Escape) if self.selection.is_some() => self.selection = None,
@@ -1690,6 +1780,12 @@ impl Chat {
         let leaves = |id: u64| id != self.current || self.page != Page::Chat || self.settings_open;
         if self.title_edit.as_ref().is_some_and(|(id, _)| leaves(*id)) {
             self.commit_title(actions);
+        }
+        // Where the user is now is a step to go back over once they leave.
+        self.track();
+        // An open list took Page Up and Down for its picked row.
+        if self.spotlight.is_some() || self.menu.is_some() {
+            ui.page = 0.0;
         }
         p.rect(view, p.theme.panel, 0.0);
         // The brand, where a title would be: on macOS the traffic lights sit there.
@@ -1968,8 +2064,7 @@ impl Chat {
             if hovered {
                 ui.cursor = CursorIcon::Text;
                 if ui.clicked(rect) {
-                    let mut editor = Editor::restricted(TITLE_CHARS, |c| !c.is_control());
-                    editor.insert(title);
+                    let mut editor = Editor::restricted(TITLE_CHARS, |c| !c.is_control()).filled(title);
                     editor.select_all();
                     self.title_edit = Some((current, editor));
                     ui.last_edit = ui.time;
@@ -3105,5 +3200,148 @@ mod tests {
             }];
         }
         assert_eq!(rounds, 1);
+    }
+
+    /// Draws `chat` once in a small window, as the app's frame does: the
+    /// screen with what `ui` holds of the pointer and the keys.
+    fn frame(chat: &mut Chat, ui: &mut Ui, fonts: &crate::text::Fonts, time: f32) {
+        let view = Rect::new(0.0, 0.0, 1100.0, 420.0);
+        let (mut atlas, mut images) = (crate::text::GlyphAtlas::default(), crate::image::ImageAtlas::default());
+        let mut instances = Vec::new();
+        ui.begin(1.0, time);
+        let palette = Scheme::default().palette();
+        let mut p = Painter::new(fonts, (&mut atlas, &mut images), &mut instances, 1.0, view, palette);
+        chat.draw(&mut p, ui, view, Scheme::default(), &mut Vec::new());
+        ui.end();
+    }
+
+    #[test]
+    fn a_dragged_selection_is_text_to_copy() {
+        let fonts = crate::text::Fonts::load();
+        let mut chat = snapshot::story(std::path::Path::new("no-pictures"));
+        let mut ui = Ui::default();
+        ui.mouse = (-1.0, -1.0);
+        frame(&mut chat, &mut ui, &fonts, 1.0);
+        // Press down the page until the press lands on a line of the story.
+        let mut time = 2.0;
+        let mut found = None;
+        'search: for y in (100..360).step_by(6) {
+            for x in (300..800).step_by(40) {
+                ui.mouse = (x as f32, y as f32);
+                ui.press(time);
+                frame(&mut chat, &mut ui, &fonts, time);
+                time += 1.0;
+                if chat.selection.is_some() {
+                    found = Some(ui.mouse);
+                    break 'search;
+                }
+                // Let go off the window: nothing is clicked.
+                (ui.mouse, ui.down, ui.released) = ((-1.0, -1.0), false, true);
+                frame(&mut chat, &mut ui, &fonts, time);
+            }
+        }
+        let (x, y) = found.expect("a press on the story's text starts a selection");
+        assert_eq!(chat.selected_text(), None, "nothing is selected before the pointer moves");
+        // A selection in the composer gives way to it.
+        chat.composer.insert("typed");
+        chat.composer.select_all();
+        ui.mouse = (x + 120.0, y + 40.0);
+        frame(&mut chat, &mut ui, &fonts, time);
+        (ui.down, ui.released) = (false, true);
+        frame(&mut chat, &mut ui, &fonts, time + 1.0);
+        let text = chat.selected_text().expect("the dragged selection has text");
+        assert!(!text.trim().is_empty() && !chat.dragging);
+        // What Ctrl+C does with it, and that an empty copy after it keeps it.
+        let mut clipboard = Clipboard::default();
+        clipboard.copy(&text);
+        clipboard.copy("");
+        assert_eq!(clipboard.paste(), Some(text));
+        // A press starting another selection takes the composer's away.
+        ui.mouse = (x, y);
+        ui.press(time + 10.0);
+        frame(&mut chat, &mut ui, &fonts, time + 10.0);
+        assert!(chat.composer.selection().is_empty());
+    }
+
+    #[test]
+    fn page_keys_scroll_the_page_on_top() {
+        let fonts = crate::text::Fonts::load();
+        let mut chat = snapshot::story(std::path::Path::new("no-pictures"));
+        let mut ui = Ui::default();
+        ui.mouse = (-1.0, -1.0);
+        frame(&mut chat, &mut ui, &fonts, 1.0);
+        frame(&mut chat, &mut ui, &fonts, 2.0);
+        let bottom = chat.scroll_target;
+        assert!(bottom > 0.0 && chat.stick_to_bottom, "the story is taller than the window and opens at its end");
+        // Page Up, wherever the pointer is; Page Down returns to the end.
+        ui.page = -1.0;
+        frame(&mut chat, &mut ui, &fonts, 3.0);
+        assert!(chat.scroll_target < bottom && !chat.stick_to_bottom);
+        ui.page = 1.0;
+        frame(&mut chat, &mut ui, &fonts, 4.0);
+        assert!((chat.scroll_target - bottom).abs() < 0.5 && chat.stick_to_bottom);
+        // Under the settings the story stays put: the keys are theirs.
+        chat.settings_open = true;
+        ui.page = -1.0;
+        frame(&mut chat, &mut ui, &fonts, 5.0);
+        assert!(chat.stick_to_bottom && ui.page == 0.0);
+        // So does an open list, which moves its picked row instead.
+        chat.settings_open = false;
+        chat.open_spotlight();
+        ui.page = -1.0;
+        frame(&mut chat, &mut ui, &fonts, 6.0);
+        assert!(chat.stick_to_bottom);
+    }
+
+    #[test]
+    fn side_buttons_go_back_and_forward_between_pages() {
+        let fonts = crate::text::Fonts::load();
+        let dir = std::path::Path::new("no-pictures");
+        let mut chat = snapshot::story(dir);
+        snapshot::library(&mut chat, dir);
+        let mut ui = Ui::default();
+        ui.mouse = (-1.0, -1.0);
+        let mut actions = Vec::new();
+        let story = chat.current;
+        let form = |chat: &Chat| chat.library.form_id().map(str::to_owned);
+        // The story, the characters, one character's form: three places.
+        frame(&mut chat, &mut ui, &fonts, 1.0);
+        chat.show(Page::Library(Kind::Character));
+        frame(&mut chat, &mut ui, &fonts, 2.0);
+        chat.library.open_form(Kind::Character, "mira");
+        frame(&mut chat, &mut ui, &fonts, 3.0);
+        chat.travel(true, &mut actions);
+        assert_eq!(form(&chat).as_deref(), Some("mira"), "nothing is ahead yet");
+        chat.travel(false, &mut actions);
+        assert!(chat.page == Page::Library(Kind::Character) && form(&chat).is_none());
+        chat.travel(false, &mut actions);
+        assert!(chat.page == Page::Chat && chat.current == story);
+        chat.travel(false, &mut actions);
+        assert!(chat.page == Page::Chat && chat.current == story, "nowhere further back");
+        chat.travel(true, &mut actions);
+        chat.travel(true, &mut actions);
+        assert!(chat.page == Page::Library(Kind::Character));
+        assert_eq!(form(&chat).as_deref(), Some("mira"));
+        // Back first closes what is open over the page; forward waits for it.
+        chat.travel(false, &mut actions);
+        chat.settings_open = true;
+        chat.travel(true, &mut actions);
+        assert!(chat.settings_open && form(&chat).is_none(), "nothing moved under the settings");
+        chat.travel(false, &mut actions);
+        assert!(!chat.settings_open && chat.page == Page::Library(Kind::Character) && form(&chat).is_none());
+        chat.travel(true, &mut actions);
+        assert_eq!(form(&chat).as_deref(), Some("mira"));
+        // A story deleted since is passed over on the way back.
+        chat.open(story, &mut actions);
+        frame(&mut chat, &mut ui, &fonts, 4.0);
+        chat.go_home();
+        frame(&mut chat, &mut ui, &fonts, 5.0);
+        let home = chat.current;
+        chat.delete_conversation(story, &mut actions);
+        chat.travel(false, &mut actions);
+        assert!(chat.page == Page::Library(Kind::Character));
+        assert_eq!(form(&chat).as_deref(), Some("mira"));
+        chat.travel(true, &mut actions);
+        assert!(chat.page == Page::Chat && chat.current == home);
     }
 }
