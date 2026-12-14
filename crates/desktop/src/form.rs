@@ -5,7 +5,7 @@
 //! one it starts a new line, unless its editor takes no line breaks (a list
 //! that wraps, like tags). Tab cycles through the fields.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -171,7 +171,7 @@ impl Fields {
 
     /// Handles an editing key. Returns `false` for keys fields do not use
     /// (Escape, shortcuts), so the caller may.
-    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Option<Clipboard>) -> bool {
+    pub fn key(&mut self, event: &KeyEvent, mods: ModifiersState, cb: &mut Clipboard) -> bool {
         let focus = self.focus;
         match &event.logical_key {
             Key::Named(NamedKey::Tab) => {

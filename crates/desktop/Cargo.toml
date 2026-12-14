@@ -19,5 +19,8 @@ zune-jpeg.workspace = true
 image-webp.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-clipboard.workspace = true
+
 [lints]
 workspace = true

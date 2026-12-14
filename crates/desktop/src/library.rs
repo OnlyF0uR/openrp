@@ -33,7 +33,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use openrp_core::{Character, LoreEntry, Persona, Portraits, World, new_id, unix_now};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -404,23 +404,17 @@ pub fn first_line(text: &str) -> Option<&str> {
 /// A name field limited to one line of [`NAME_LIMIT`] chars.
 #[must_use]
 pub fn name_editor(text: &str) -> Editor {
-    let mut editor = Editor::restricted(NAME_LIMIT, |c| !c.is_control());
-    editor.insert(text);
-    editor
+    Editor::restricted(NAME_LIMIT, |c| !c.is_control()).filled(text)
 }
 
 /// A one-line note that wraps.
 fn comment_editor(text: &str) -> Editor {
-    let mut editor = Editor::restricted(COMMENT_LIMIT, |c| !c.is_control());
-    editor.insert(text);
-    editor
+    Editor::restricted(COMMENT_LIMIT, |c| !c.is_control()).filled(text)
 }
 
 /// A comma-separated list (tags, keys): one line that wraps.
 fn list_editor(items: &[String]) -> Editor {
-    let mut editor = Editor::restricted(LIST_LIMIT, |c| !c.is_control());
-    editor.insert(&items.join(", "));
-    editor
+    Editor::restricted(LIST_LIMIT, |c| !c.is_control()).filled(&items.join(", "))
 }
 
 /// The items of a comma-separated list: trimmed, without empty ones or
@@ -956,7 +950,7 @@ impl LibraryView {
         &mut self,
         event: &KeyEvent,
         mods: ModifiersState,
-        cb: &mut Option<Clipboard>,
+        cb: &mut Clipboard,
         actions: &mut Vec<Action>,
     ) -> bool {
         let Some(form) = &mut self.form else {
@@ -1069,6 +1063,26 @@ impl LibraryView {
         };
     }
 
+    /// The id of the record whose form is open.
+    #[must_use]
+    pub fn form_id(&self) -> Option<&str> {
+        self.form.as_ref().map(|f| f.id.as_str())
+    }
+
+    /// Whether [`Self::open_form`] would open something for `id`: a saved
+    /// record, or a form left with unsaved changes.
+    #[must_use]
+    pub fn has_form(&self, kind: Kind, id: &str) -> bool {
+        self.get(kind, id).is_some() || self.form.iter().chain(&self.drafts).any(|f| f.kind == kind && f.id == id)
+    }
+
+    /// Leaves the open form for the index, as going back does: unsaved
+    /// changes are kept as a draft, which reopens with its record.
+    pub fn close_form(&mut self) {
+        self.stash();
+        self.scroll = 0.0;
+    }
+
     /// Opens an empty form for a new record of `kind`.
     pub fn new_form(&mut self, kind: Kind) {
         self.stash();
@@ -1167,6 +1181,7 @@ impl LibraryView {
         if ui.hovered(body) {
             self.scroll += ui.scroll;
         }
+        self.scroll += ui.paged(body);
         self.scroll = self.scroll.clamp(0.0, (self.content_h - body.h).max(0.0));
         let width = max.min(body.w - 64.0);
         (body, body.x + ((body.w - width) * 0.5).round(), width)

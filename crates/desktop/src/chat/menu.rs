@@ -16,7 +16,7 @@
 //! descriptions), the arrows move through what is left and Enter picks; Esc
 //! clears the search, then closes.
 
-use arboard::Clipboard;
+use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -31,6 +31,8 @@ use crate::ui::{ButtonStyle, Ui, button, edit_key, icon, id};
 
 /// Height of a menu's row.
 const ROW_H: f32 = 30.0;
+/// Rows Page Up and Page Down move a searched menu's pick by.
+const PAGE: usize = 6;
 /// Height of a picker's row.
 const PICK_H: f32 = 70.0;
 /// Side of a portrait in a picker.
@@ -318,7 +320,7 @@ impl Chat {
         &mut self,
         event: &KeyEvent,
         mods: ModifiersState,
-        cb: &mut Option<Clipboard>,
+        cb: &mut Clipboard,
         actions: &mut Vec<Action>,
     ) -> bool {
         let Some(menu) = self.menu.filter(|m| m.searchable()) else { return false };
@@ -342,6 +344,17 @@ impl Chat {
                     let step = if *key == NamedKey::ArrowUp { count - 1 } else { 1 };
                     // The first press lands on the first row.
                     self.menu_pick = if self.menu_keyed { (self.menu_pick.min(count - 1) + step) % count } else { 0 };
+                    (self.menu_keyed, self.menu_follow) = (true, true);
+                }
+            }
+            // A page of rows at a time, stopping at the ends.
+            Key::Named(key @ (NamedKey::PageUp | NamedKey::PageDown)) => {
+                let content = self.menu_content(menu, [Rect::default(); 2]);
+                let count = search(&content.items, self.menu_query.text()).len();
+                if count > 0 {
+                    let pick = if self.menu_keyed { self.menu_pick.min(count - 1) } else { 0 };
+                    self.menu_pick =
+                        if *key == NamedKey::PageUp { pick.saturating_sub(PAGE) } else { (pick + PAGE).min(count - 1) };
                     (self.menu_keyed, self.menu_follow) = (true, true);
                 }
             }

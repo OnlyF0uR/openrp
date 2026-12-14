@@ -11,6 +11,7 @@
 mod app;
 mod atlas;
 mod chat;
+mod clipboard;
 mod color;
 mod doc;
 mod editor;
