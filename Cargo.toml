@@ -5,7 +5,7 @@ members = ["crates/core", "crates/desktop"]
 [workspace.package]
 version = "0.3.7"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/OnlyF0uR/openrp"
 
@@ -33,7 +33,7 @@ smithay-clipboard = { version = "=0.7.2", default-features = false, features = [
 png = "0.18.1"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std", "x86", "neon"] }
 image-webp = "0.2.5"
-# Checks a release's signature and digests before the app updates itself. Ed25519
+# Checks a release's signature and digests before the app updates itself. ML-DSA
 # and SHA-256 are not to be written by hand; `ureq`'s TLS already builds it, with
 # these features (its hybrid post-quantum key exchange needs this library).
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }

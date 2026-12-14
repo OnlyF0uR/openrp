@@ -959,8 +959,7 @@ pub enum Part {
 #[must_use]
 pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>, user: impl Fn(&str) -> bool) -> Vec<Part> {
     let mut parts = Vec::new();
-    let text =
-        |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_owned();
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map_or_default(str::trim).to_owned();
     for (_, arguments) in calls.filter(|(name, _)| *name == SPEAK) {
         let Some(args) = parse_partial(arguments) else {
             continue;

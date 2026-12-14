@@ -147,8 +147,7 @@ fn card_value(bytes: &[u8]) -> Result<Value> {
 fn character(card: &Value) -> Option<Character> {
     // V2 and V3 keep their fields under `data`; V1 and older exports at the top.
     let data = card.get("data").filter(|d| d.is_object()).unwrap_or(card);
-    let text =
-        |keys: &[&str]| keys.iter().find_map(|k| data.get(*k).and_then(Value::as_str)).map(clean).unwrap_or_default();
+    let text = |keys: &[&str]| keys.iter().find_map(|k| data.get(*k).and_then(Value::as_str)).map_or_default(clean);
     let name = text(&["name", "char_name"]);
     if name.is_empty() {
         return None;
@@ -176,7 +175,7 @@ fn character(card: &Value) -> Option<Character> {
         greetings,
         examples: text(&["mes_example", "example_dialogue"]),
         tags,
-        lore: data.get("character_book").map(book_entries).unwrap_or_default(),
+        lore: data.get("character_book").map_or_default(book_entries),
         ..Character::default()
     })
 }
@@ -247,7 +246,7 @@ fn book_entries(book: &Value) -> Vec<LoreEntry> {
         .filter_map(|e| {
             let off = e.get("disable").and_then(Value::as_bool) == Some(true)
                 || e.get("enabled").and_then(Value::as_bool) == Some(false);
-            let content = e.get("content").and_then(Value::as_str).map(clean).unwrap_or_default();
+            let content = e.get("content").and_then(Value::as_str).map_or_default(clean);
             let keys = strings(e.get("keys").or_else(|| e.get("key")));
             let constant = e.get("constant").and_then(Value::as_bool) == Some(true);
             // An entry without keys is read only when constant.

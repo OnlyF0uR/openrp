@@ -304,10 +304,12 @@ cargo clippy --workspace --all-targets
   lost GPU (a driver update or reset) is set up again. Only one copy of the app runs at a time.
 - **Updates, when you ask**: Settings › About shows the version and a **Check for updates**
   button; the app never looks by itself. A newer release is downloaded with **Update** and moved
-  in with **Restart to update**. Each release carries `update.manifest`, the size and SHA-256 of
-  every file the app updates from, signed with Ed25519; the app believes only a manifest signed
-  with the key compiled into it (`packaging/update-key.pub`), only for a newer version, and only
-  a download with that size and digest. It replaces itself where it runs, so a copy unpacked
+  in with **Restart to update**. Each release carries `update-2.manifest`, the size and SHA-256
+  of every file the app updates from, signed with ML-DSA-87 (FIPS 204), a post-quantum signature:
+  no elliptic curve is trusted. The app believes only a manifest signed with the key compiled
+  into it (`packaging/update-key-2.pub`), only for a newer version, and only a download with that
+  size and digest. (`update.manifest`, signed with Ed25519, is there for 0.3.7 and earlier, which
+  update through it.) It replaces itself where it runs, so a copy unpacked
   anywhere updates too: the executable on Windows (from the bare `openrp-windows-x86_64.exe`) and
   Linux (from its archive, unpacked with the system's `tar`), the whole `OpenRP.app` on macOS.
   The swap moves the old version aside and puts it back if the new one cannot be moved in; the
@@ -382,9 +384,11 @@ every push to `main` (not for pull requests). A push to `main` whose workspace v
 `v<version>` tag yet publishes that release (as does pushing a `v*` tag): `openrp.exe` (icon
 embedded) zipped and bare, `OpenRP.app` for macOS, and for Linux the binary with
 `openrp.desktop`, its icon and `install.sh` (installs all three for the current user). The
-release is signed by `packaging/manifest.sh` with the Actions secret `UPDATE_SIGNING_KEY` (the
-private half of `packaging/update-key.pub`, never in the repository; without it nothing is
-published) and checked with the app's own code before it goes out:
+release is signed by `packaging/manifest.sh` with the Actions secret `UPDATE_SIGNING_KEY_2` (the
+private half of `packaging/update-key-2.pub`, never in the repository; without it nothing is
+published; `cargo run -p openrp-core --example release-key` makes the pair, once) and, for 0.3.7
+and earlier, with `UPDATE_SIGNING_KEY` (Ed25519, `packaging/update-key.pub`). It is checked with
+the app's own code before it goes out:
 `OPENRP_RELEASE=<folder> cargo test -p openrp-core update::tests::a_built_release_is_one_the_app_takes -- --ignored`.
 The packaging files are in `packaging/`.
 

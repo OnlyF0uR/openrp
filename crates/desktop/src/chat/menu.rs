@@ -179,7 +179,7 @@ impl Chat {
                 content
             }
             Menu::Member(index) => {
-                let title = self.current().cast.get(index).map(|m| m.name.clone()).unwrap_or_default();
+                let title = self.current().cast.get(index).map_or_default(|m| m.name.clone());
                 let items = self.member_menu(index);
                 content(anchors[1], 260.0, true, (&title, ""), items)
             }
@@ -391,7 +391,7 @@ impl Chat {
                 }
             }
             Menu::Reasoning => {
-                let model = self.direction_model().map(|(model, _)| model.to_owned()).unwrap_or_default();
+                let model = self.direction_model().map_or_default(|(model, _)| model.to_owned());
                 let choice = Reasoning::choices(self.models.iter().find(|m| m.id == model)).get(index).copied();
                 if let (Some(choice), Some(picked)) = (choice, self.direction_pick()) {
                     picked.1 = choice;

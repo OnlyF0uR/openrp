@@ -1191,7 +1191,7 @@ impl LibraryView {
     /// list, favourites first) and the tags offered as chips (most used
     /// first, then any chosen). Worked out again only when something changed.
     fn rows(&mut self, kind: Kind) -> (Vec<usize>, Vec<String>) {
-        let query = self.filter.as_ref().map(|f| f.text(0).trim().to_lowercase()).unwrap_or_default();
+        let query = self.filter.as_ref().map_or_default(|f| f.text(0).trim().to_lowercase());
         let key: FilterKey = (kind, query, self.tags.clone(), self.favorites, self.revision);
         if let Some((cached, rows, chips)) = &self.cache
             && *cached == key

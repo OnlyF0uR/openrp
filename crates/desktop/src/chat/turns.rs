@@ -369,7 +369,7 @@ impl Chat {
         let start = turn.start;
         let first_prompt = |entries: &[Entry]| {
             let first = entries.iter().find(|e| e.message.role == Role::User);
-            first.map(|e| super::title_of(&e.message.content)).unwrap_or_default()
+            first.map_or_default(|e| super::title_of(&e.message.content))
         };
         // A title that came from the first prompt follows the first one
         // left; one the user typed stays.

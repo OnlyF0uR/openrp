@@ -1,8 +1,10 @@
 # Lint, test and build on every OS we ship. A push to `main` whose
 # workspace version has no release yet publishes one (tag `v<version>`), with
 # binaries for every OS; pushing a `v*` tag by hand does the same for it.
-# Every release is signed (`update.manifest`, with the Actions secret
-# `UPDATE_SIGNING_KEY`), which is what the app's "Check for updates" believes.
+# Every release is signed (`update-2.manifest`, ML-DSA-87, with the Actions
+# secret `UPDATE_SIGNING_KEY_2`), which is what the app's "Check for updates"
+# believes; `update.manifest` (Ed25519, `UPDATE_SIGNING_KEY`) is for copies of
+# 0.3.7 and earlier, which update through it.
 name: CI
 
 on:
@@ -155,11 +157,12 @@ jobs:
       # Without the key no installed copy would take the release: it is not put out.
       - name: Sign
         env:
+          UPDATE_SIGNING_KEY_2: ${{ secrets.UPDATE_SIGNING_KEY_2 }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           tag="${{ needs.version.outputs.tag }}"
-          if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::error::The Actions secret UPDATE_SIGNING_KEY is missing, so the release cannot be signed. Add it (Settings > Secrets and variables > Actions), then re-run this job."
+          if [ -z "$UPDATE_SIGNING_KEY_2" ] || [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::The Actions secrets UPDATE_SIGNING_KEY_2 and UPDATE_SIGNING_KEY must both be set, or the release cannot be signed. Add the missing one (Settings > Secrets and variables > Actions; the first is printed by 'cargo run -p openrp-core --example release-key'), then re-run this job."
             exit 1
           fi
           sh packaging/manifest.sh dist "${tag#v}"
@@ -183,4 +186,4 @@ jobs:
           body: |
             **Windows:** `openrp-windows-x86_64.zip`, or the bare `openrp-windows-x86_64.exe`. **macOS (Apple silicon):** `openrp-macos-arm64.tar.gz` holds `OpenRP.app`. **Linux:** `openrp-linux-x86_64.tar.gz`, then `./install.sh`.
 
-            Already running OpenRP 0.3 or later? Open Settings › About and click **Check for updates**. `update.manifest` is the signed list of what the app updates itself from.
+            Already running OpenRP 0.3 or later? Open Settings › About and click **Check for updates**. `update-2.manifest` is the signed list of what the app updates itself from (ML-DSA-87); `update.manifest` is the same list for 0.3.7 and earlier.

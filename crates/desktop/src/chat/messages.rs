@@ -312,19 +312,16 @@ impl Chat {
         // a reply without characters); the last reply has the buttons.
         let mut edit = self.turn_edit.as_mut().filter(|e| e.conversation == current);
         let slots: Vec<(u64, Option<String>)> =
-            edit.as_ref().map(|e| e.slots.iter().map(|s| (s.entry, s.character.clone())).collect()).unwrap_or_default();
+            edit.as_ref().map_or_default(|e| e.slots.iter().map(|s| (s.entry, s.character.clone())).collect());
         let field_w =
             |character: &Option<String>| if character.is_some() { width - AVATAR - AVATAR_GAP } else { width };
-        let mut edit_layouts: Vec<Option<TextLayout>> = edit
-            .as_ref()
-            .map(|e| {
-                slots
-                    .iter()
-                    .enumerate()
-                    .map(|(k, (_, character))| Some(e.fields.layout(p, k, field_w(character))))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut edit_layouts: Vec<Option<TextLayout>> = edit.as_ref().map_or_default(|e| {
+            slots
+                .iter()
+                .enumerate()
+                .map(|(k, (_, character))| Some(e.fields.layout(p, k, field_w(character))))
+                .collect()
+        });
         let field_heights: Vec<f32> = edit_layouts
             .iter()
             .zip(&slots)
