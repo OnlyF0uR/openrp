@@ -12,7 +12,8 @@
 //!   signs, `{"version": "1.2.3", "files": {"<name>": {"size": 1, "sha256":
 //!   "<hex>"}}}`. The signature is checked against the key in
 //!   `packaging/update-key-2.pub`, compiled in; its other half signs the
-//!   releases ([`sign`]) and is never in the repository.
+//!   releases ([`sign`]) and is never in the repository: it is made, each
+//!   time, from the release pipeline's one secret.
 //! * **Post-quantum.** The scheme is ML-DSA-87 (FIPS 204), which a quantum
 //!   computer is not known to break; no elliptic curve is trusted here. The
 //!   Ed25519 `update.manifest` a release also carries is for the copies
@@ -41,8 +42,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use aws_lc_rs::encoding::AsBigEndian as _;
 use aws_lc_rs::signature::KeyPair as _;
-use aws_lc_rs::{digest, signature};
+use aws_lc_rs::{digest, hkdf, signature};
 use serde_json::Value;
 
 /// The argument the app is started with after it updated itself: the copy
@@ -60,6 +62,13 @@ const MANIFEST: &str = "update-2.manifest";
 const SCHEME: &str = "ml-dsa-87";
 /// The key releases are signed with: its public half, in hex.
 const KEY: &str = include_str!("../../../packaging/update-key-2.pub");
+/// The public half of the Ed25519 key that signed the releases before 0.3.8,
+/// in hex. The app believes nothing by it any more; the signing key is made
+/// from its private half ([`sign`]).
+const OLD_KEY: &str = include_str!("../../../packaging/update-key.pub");
+/// What the signing key is derived for, so that the same secret gives
+/// another key for another scheme or use.
+const DERIVED_FOR: &[u8] = b"OpenRP release signing key, ml-dsa-87, 1";
 /// A manifest is its signature (9 KiB in hex) and a few hundred bytes; more
 /// than this is not one.
 const MANIFEST_LIMIT: u64 = 64 * 1024;
@@ -297,35 +306,68 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// A new key to sign releases with: the line to keep secret (the Actions
-/// secret `UPDATE_SIGNING_KEY_2`), and the line for
-/// `packaging/update-key-2.pub`, which every copy built after it believes.
+/// The signing key, made from the private key in `pem` (the Actions secret
+/// `UPDATE_SIGNING_KEY`: the Ed25519 key of the releases before 0.3.8).
 ///
-/// # Errors
-///
-/// When the system gives no randomness to make a key from.
-pub fn new_key() -> Result<(String, String), String> {
-    let failed = |_| "Could not make a key.".to_owned();
-    let pair = signature::PqdsaKeyPair::generate(&signature::ML_DSA_87_SIGNING).map_err(failed)?;
-    let seed = pair.seed().map_err(failed)?;
-    Ok((format!("{SCHEME} {}", hex(seed.as_ref())), format!("{SCHEME} {}", hex(pair.public_key().as_ref()))))
+/// It is derived from that key's seed with HKDF-SHA-256, so there is one
+/// secret to keep and none to add. Breaking Ed25519 gives the scalar of its
+/// public key, not the seed that scalar was hashed from, so it does not
+/// give this key.
+fn signing_pair(pem: &str) -> Result<signature::PqdsaKeyPair, String> {
+    let old = unhex(OLD_KEY).unwrap_or_default();
+    let seed = seed_of(pem, &old).ok_or(
+        "UPDATE_SIGNING_KEY is not the private key of packaging/update-key.pub: no app would take this release.",
+    )?;
+    derive(&seed).ok_or_else(|| "Could not make the signing key.".into())
 }
 
-/// Signs `json` with the secret line `key` ([`new_key`]): the manifest a
-/// release carries, which [`run`] believes.
+/// The seed of the Ed25519 private key in `pem` (PKCS#8, as OpenSSL writes
+/// it), when its public half is `public`.
+fn seed_of(pem: &str, public: &[u8]) -> Option<Vec<u8>> {
+    let base64: String = pem.lines().map(str::trim).filter(|line| !line.starts_with("-----")).collect();
+    let der = crate::card::base64_decode(base64.as_bytes())?;
+    let pair = signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der).ok()?;
+    let seed = pair.seed().ok()?;
+    (pair.public_key().as_ref() == public).then(|| seed.as_be_bytes().ok().map(|bytes| bytes.as_ref().to_vec()))?
+}
+
+/// The ML-DSA-87 key that belongs to `seed`. Never change how: the key made
+/// from the release secret would be another, and no installed copy would
+/// believe it.
+fn derive(seed: &[u8]) -> Option<signature::PqdsaKeyPair> {
+    let mut made = [0; 32];
+    hkdf::Salt::new(hkdf::HKDF_SHA256, &[])
+        .extract(seed)
+        .expand(&[DERIVED_FOR], hkdf::HKDF_SHA256)
+        .and_then(|key| key.fill(&mut made))
+        .ok()?;
+    signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, &made).ok()
+}
+
+/// The line for `packaging/update-key-2.pub`: the public half of the key
+/// that `pem` (the Actions secret `UPDATE_SIGNING_KEY`) signs releases with.
 ///
 /// # Errors
 ///
-/// When `key` is no key, or not the one whose public half is compiled in:
-/// no copy would take what it signs.
-pub fn sign(key: &str, json: &[u8]) -> Result<Vec<u8>, String> {
-    let pair = key_of(key)
-        .and_then(|seed| signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, &seed).ok())
-        .ok_or("The signing key is not one: it reads `ml-dsa-87 <64 hex digits>`.")?;
+/// When `pem` is not the private key of `packaging/update-key.pub`.
+pub fn public_line(pem: &str) -> Result<String, String> {
+    Ok(format!("{SCHEME} {}", hex(signing_pair(pem)?.public_key().as_ref())))
+}
+
+/// Signs `json` with the key made from `pem` (the Actions secret
+/// `UPDATE_SIGNING_KEY`): the manifest a release carries, which [`run`]
+/// believes.
+///
+/// # Errors
+///
+/// When `pem` is not the release key, or the key made from it is not the
+/// one whose public half is compiled in: no copy would take what it signs.
+pub fn sign(pem: &str, json: &[u8]) -> Result<Vec<u8>, String> {
+    let pair = signing_pair(pem)?;
     if pair.public_key().as_ref() != public_key() {
-        return Err(
-            "The signing key is not the one in packaging/update-key-2.pub: no app would take this release.".into()
-        );
+        return Err("packaging/update-key-2.pub is not the key UPDATE_SIGNING_KEY makes: no app would take this \
+                    release. `cargo run -p openrp-core --example release-key` prints the line it should hold."
+            .into());
     }
     sign_with(&pair, json)
 }
@@ -664,7 +706,7 @@ mod tests {
 
     /// A key pair for the tests' releases.
     fn pair() -> signature::PqdsaKeyPair {
-        signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, &[7; 32]).expect("a seed is a key")
+        derive(&[7; 32]).expect("a seed is a key")
     }
 
     /// A manifest as the release pipeline writes it.
@@ -760,17 +802,42 @@ mod tests {
         assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
     }
 
-    /// Fails until the owner has made the key releases are signed with:
-    /// a copy built without one believes no release, so it could never
+    /// A copy built without the key believes no release, so it could never
     /// update.
     #[test]
     fn the_release_key_is_a_key() {
         assert_eq!(
             public_key().len(),
             signature::ML_DSA_87_SIGNING.public_key_len(),
-            "packaging/update-key-2.pub holds no ML-DSA-87 public key. Make one, and keep the line it prints \
-             as the Actions secret UPDATE_SIGNING_KEY_2: cargo run -p openrp-core --example release-key"
+            "packaging/update-key-2.pub holds no ML-DSA-87 public key: it is the line that \
+             `UPDATE_SIGNING_KEY=<the release secret> cargo run -p openrp-core --example release-key` prints"
         );
+        assert_eq!(unhex(OLD_KEY).map(|key| key.len()), Some(32), "packaging/update-key.pub: Ed25519, in hex");
+    }
+
+    /// The private key as OpenSSL writes it (PKCS#8, PEM), which is what
+    /// the release secret holds.
+    fn pem(seed: [u8; 32]) -> String {
+        let mut der = unhex("302e020100300506032b657004220420").expect("hex");
+        der.extend_from_slice(&seed);
+        format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", crate::card::base64(&der))
+    }
+
+    #[test]
+    fn the_signing_key_is_made_from_the_release_secret() {
+        let old = signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).expect("a seed is a key");
+        assert_eq!(seed_of(&pem([7; 32]), old.public_key().as_ref()), Some(vec![7; 32]));
+        // Another key's secret, and no key at all.
+        assert_eq!(seed_of(&pem([8; 32]), old.public_key().as_ref()), None);
+        assert_eq!(seed_of("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", &[]), None);
+        assert_eq!(seed_of("", &[]), None);
+        assert!(sign(&pem([7; 32]), b"{}").is_err(), "a secret that is not OpenRP's signs nothing");
+
+        // The same secret always makes the same key, and another secret another:
+        // were this to change, no installed copy would believe the next release.
+        let made = |seed: [u8; 32]| sha256(derive(&seed).expect("a key").public_key().as_ref());
+        assert_eq!(made([7; 32]), "ce3b248e44ecac27e0cc61ce110f4547fdf1a9d001f8ff22ece17d06fd95807c");
+        assert_ne!(made([8; 32]), made([7; 32]));
     }
 
     #[test]

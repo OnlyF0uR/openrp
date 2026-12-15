@@ -2,17 +2,18 @@
 # Writes and signs a release's manifests, which the app believes an update by
 # (crates/core/src/update.rs):
 #
-#   UPDATE_SIGNING_KEY_2=<the secret line> UPDATE_SIGNING_KEY=<the old private key, PEM> \
-#       sh packaging/manifest.sh <folder of the release's files> <version>
+#   UPDATE_SIGNING_KEY=<the private key, PEM> sh packaging/manifest.sh <folder of the release's files> <version>
 #
 # Both hold the same JSON, with the size and SHA-256 of each file the app
 # updates itself from, after a first line with its signature:
 #
 #   <folder>/update-2.manifest  `ml-dsa-87 <hex>`: ML-DSA-87, post-quantum. What
-#       the app believes. Its key is made by, and its signing done by,
-#       `cargo run -p openrp-core --example release-key`; the public half is
-#       packaging/update-key-2.pub, compiled into the app.
-#   <folder>/update.manifest    `<hex>`: Ed25519, against packaging/update-key.pub.
+#       the app believes. Its key is made from the secret's seed each time
+#       (HKDF), and the signing done, by `cargo run -p openrp-core --example
+#       release-key`; the public half is packaging/update-key-2.pub, compiled
+#       into the app.
+#   <folder>/update.manifest    `<hex>`: Ed25519, with the secret itself, against
+#       packaging/update-key.pub.
 #       Only for copies of 0.3.7 and earlier, which believe nothing else and
 #       update through it to one that knows the key above. No newer copy reads it.
 #
@@ -23,12 +24,10 @@ dir=$(cd "$1" && pwd)
 version=$2
 here=$(cd "$(dirname "$0")" && pwd)
 
-for key in UPDATE_SIGNING_KEY_2 UPDATE_SIGNING_KEY; do
-    if eval "[ -z \"\${$key:-}\" ]"; then
-        echo "$key is not set: the release cannot be signed, and no app would take it." >&2
-        exit 1
-    fi
-done
+if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+    echo "UPDATE_SIGNING_KEY is not set: the release cannot be signed, and no app would take it." >&2
+    exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' "$UPDATE_SIGNING_KEY" > "$work/key.pem"
