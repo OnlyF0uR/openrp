@@ -384,11 +384,12 @@ every push to `main` (not for pull requests). A push to `main` whose workspace v
 `v<version>` tag yet publishes that release (as does pushing a `v*` tag): `openrp.exe` (icon
 embedded) zipped and bare, `OpenRP.app` for macOS, and for Linux the binary with
 `openrp.desktop`, its icon and `install.sh` (installs all three for the current user). The
-release is signed by `packaging/manifest.sh` with the Actions secret `UPDATE_SIGNING_KEY_2` (the
-private half of `packaging/update-key-2.pub`, never in the repository; without it nothing is
-published; `cargo run -p openrp-core --example release-key` makes the pair, once) and, for 0.3.7
-and earlier, with `UPDATE_SIGNING_KEY` (Ed25519, `packaging/update-key.pub`). It is checked with
-the app's own code before it goes out:
+release is signed by `packaging/manifest.sh` with the Actions secret `UPDATE_SIGNING_KEY` (never
+in the repository; without it nothing is published). The ML-DSA-87 key is made from that
+secret's seed each time (HKDF-SHA-256; `packaging/update-key-2.pub` is its public half, printed
+by `cargo run -p openrp-core --example release-key`), so there is one secret to keep; the secret
+itself, an Ed25519 key (`packaging/update-key.pub`), signs `update.manifest` for 0.3.7 and
+earlier. The release is checked with the app's own code before it goes out:
 `OPENRP_RELEASE=<folder> cargo test -p openrp-core update::tests::a_built_release_is_one_the_app_takes -- --ignored`.
 The packaging files are in `packaging/`.
 
