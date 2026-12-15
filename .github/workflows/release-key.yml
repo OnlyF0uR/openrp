@@ -1,0 +1,58 @@
+# One run, on the branch that moves releases to ML-DSA-87: writes the public
+# half of the release key into packaging/update-key-2.pub, made from the
+# signing secret where it lives, so the private half never leaves GitHub.
+# It then signs a made-up release with it and has the app's own code take it.
+# Removed once it has run.
+name: Release key
+
+on:
+  push:
+    branches: [agent/determined-maxwell-hg7i38]
+    paths: [.github/workflows/release-key.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  key:
+    name: Make the public key
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Make it
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::The Actions secret UPDATE_SIGNING_KEY is missing."
+            exit 1
+          fi
+          if ! cargo run --quiet --locked -p openrp-core --example release-key > key.line 2> why.txt; then
+            echo "::error::$(tail -n 1 why.txt)"
+            exit 1
+          fi
+          mv key.line packaging/update-key-2.pub
+      - name: A made-up release is signed, and the app takes it
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          cargo test --locked -p openrp-core update::
+          mkdir dist
+          for name in openrp-windows-x86_64.exe openrp-linux-x86_64.tar.gz openrp-macos-arm64.tar.gz; do
+            head -c 4096 /dev/urandom > "dist/$name"
+          done
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          sh packaging/manifest.sh dist "$version"
+          OPENRP_RELEASE="$PWD/dist" cargo test -p openrp-core --locked --lib -- --ignored --exact \
+            update::tests::a_built_release_is_one_the_app_takes | tee checked.txt
+          grep -q "1 passed" checked.txt
+          rm -rf dist checked.txt why.txt
+      - name: Commit it
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/update-key-2.pub
+          git commit -m "The release key's public half, made from the signing secret"
+          git push
