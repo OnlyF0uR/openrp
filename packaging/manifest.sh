@@ -33,7 +33,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' "$UPDATE_SIGNING_KEY" > "$work/key.pem"
 
-public=$(openssl pkey -in "$work/key.pem" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \r\n')
+public=$(openssl pkey -in "$work/key.pem" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \r\n')
 if [ "$public" != "$(tr -d ' \r\n' < "$here/update-key.pub")" ]; then
     echo "UPDATE_SIGNING_KEY is not the key in packaging/update-key.pub: no app would take this release." >&2
     exit 1
@@ -52,9 +52,19 @@ done
 printf '{"version":"%s","files":{%s}}\n' "$version" "$files" > "$work/manifest.json"
 openssl pkeyutl -sign -inkey "$work/key.pem" -rawin -in "$work/manifest.json" -out "$work/manifest.sig"
 {
-    od -An -tx1 "$work/manifest.sig" | tr -d ' \r\n'
+    od -An -v -tx1 "$work/manifest.sig" | tr -d ' \r\n'
     echo
     cat "$work/manifest.json"
 } > "$dir/update.manifest"
+# Read back as 0.3.7 and earlier read it: they can only leave through this file.
+openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
+head -n 1 "$dir/update.manifest" | fold -w 2 | while read -r byte; do
+    printf "\\$(printf '%03o' "0x$byte")"
+done > "$work/read.sig"
+tail -n +2 "$dir/update.manifest" > "$work/read.json"
+if ! openssl pkeyutl -verify -pubin -inkey "$work/public.pem" -rawin -in "$work/read.json" -sigfile "$work/read.sig" > /dev/null; then
+    echo "update.manifest does not verify with the old key: copies of 0.3.7 and earlier could not update." >&2
+    exit 1
+fi
 (cd "$here/.." && cargo run --quiet --locked -p openrp-core --example release-key -- "$work/manifest.json" "$dir/update-2.manifest")
 echo "Signed version $version: $dir/update-2.manifest, and $dir/update.manifest for copies of 0.3.7 and earlier"
