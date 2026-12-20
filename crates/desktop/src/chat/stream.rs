@@ -76,9 +76,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Context window assumed when the server reports none.
 const DEFAULT_WINDOW: u64 = 128_000;
 /// Most context a request may use before the conversation is compacted,
-/// whatever the window: long prompts cost more and models lose focus.
+/// whatever the window: every request sends it all again (even cached, a
+/// long history is paid for on every turn) and models lose focus well
+/// before their window is full. The summary and the latest turns word for
+/// word carry a story on.
 // ponytail: fixed cap; make it a setting if people want to spend more per reply.
-const MAX_CONTEXT: u64 = 250_000;
+const MAX_CONTEXT: u64 = 64_000;
 
 /// System instructions of a chat outside any world (from before worlds).
 const PLAIN_CHAT: &str =
@@ -119,7 +122,7 @@ const ROLEPLAY: &str = "You play every character in an interactive roleplay stor
     - When a cast member changes for good (real name revealed, new role or appearance), call update_character.\n\n\
     State:\n\
     - Set speak's scene when it is unset or changes (a new place, time passes, the mood or weather turns); otherwise leave it \
-    empty. Cast members who stay behind or walk off go in leave.\n\
+    empty. Cast members who stay behind or walk off go in leave; one who dies, or leaves the story for good, goes in gone.\n\
     - When something happens that must not be forgotten (a promise, a secret revealed, a decision, an injury, a changed \
     relationship), call remember in the same reply.";
 /// How the model plays a chat's one character. Plain and short on purpose:
@@ -188,6 +191,13 @@ const OOC: &str = "(OOC: the user's instruction for this reply, not something th
 /// Follows a user message with asides, which are marked `(OOC: …)` in it.
 const OOC_ASIDES: &str =
     "(What is marked OOC above is the user's instruction for this reply, not something their character says or does.)";
+/// Opens the characters who joined or changed since the prompt's cast was
+/// written, in the story state.
+const CAST_SINCE: &str = "Characters you play who joined the story or changed since the cast above was written. Where an \
+    entry here and one above differ, this one holds.";
+/// Opens the names of those the prompt's cast still holds who left the
+/// story for good since, in the story state.
+const GONE: &str = "No longer in the story, whatever the cast above says: they never act or speak again.";
 /// Opens the list of cast members away from the scene.
 const ELSEWHERE: &str = "In the story but not in this scene: they act only when the user brings them in.";
 /// Stands in for the description of a character who has none.
@@ -276,25 +286,7 @@ pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>
     if !cast.is_empty() {
         let _ = write!(prompt, "\n\n# Cast\n\n{CAST}");
         for member in cast {
-            // Someone who joined by speaking has no description yet.
-            let description = if member.description.trim().is_empty() { UNDESCRIBED } else { &member.description };
-            let name = Some(member.name.as_str());
-            let _ = write!(
-                prompt,
-                "\n\n## {}\n\n{}{}",
-                member.name,
-                formerly(&member.aliases),
-                macros(description, name, user)
-            );
-            let examples = examples(&member.examples);
-            if !examples.is_empty() {
-                let _ = write!(
-                    prompt,
-                    "\n\n### How {} talks\n\n{EXAMPLES}\n\n{}",
-                    member.name,
-                    macros(&examples, name, user)
-                );
-            }
+            write_member(&mut prompt, member, user);
         }
     }
     // Lore that holds whatever is said: the world's, then each member's.
@@ -306,6 +298,47 @@ pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>
         let _ = write!(prompt, "\n\n# Lore\n\n{LORE_ALWAYS}\n\n{}", always.join("\n\n"));
     }
     prompt.trim_end().to_owned()
+}
+
+/// Adds `member` to a cast list in `out`, as the model reads them: name,
+/// former names, description and how they talk, filled in for `user`.
+fn write_member(out: &mut String, member: &CastMember, user: &str) {
+    // Someone who joined by speaking has no description yet.
+    let description = if member.description.trim().is_empty() { UNDESCRIBED } else { &member.description };
+    let name = Some(member.name.as_str());
+    let _ = write!(out, "\n\n## {}\n\n{}{}", member.name, formerly(&member.aliases), macros(description, name, user));
+    let examples = examples(&member.examples);
+    if !examples.is_empty() {
+        let _ = write!(out, "\n\n### How {} talks\n\n{EXAMPLES}\n\n{}", member.name, macros(&examples, name, user));
+    }
+}
+
+/// How the story's `cast` differs from `held`, the cast its system prompt
+/// was written with (`None`: it is written with `cast`): who joined or
+/// changed what the prompt says of them, and the names of those it holds
+/// who left the story. Both ride on the story state until the prompt is
+/// written again, so the prompt, and the cached history after it, stay as
+/// they are.
+pub(super) fn cast_since<'a>(held: Option<&'a [CastMember]>, cast: &'a [CastMember]) -> CastSince<'a> {
+    let Some(held) = held else { return CastSince::default() };
+    let same = |a: &CastMember, b: &CastMember| {
+        (&a.name, &a.aliases, &a.description, &a.examples, &a.lore)
+            == (&b.name, &b.aliases, &b.description, &b.examples, &b.lore)
+    };
+    CastSince {
+        changed: cast.iter().filter(|m| held.iter().find(|h| h.id == m.id).is_none_or(|h| !same(h, m))).collect(),
+        gone: held.iter().filter(|h| !cast.iter().any(|m| m.id == h.id)).map(|h| h.name.as_str()).collect(),
+    }
+}
+
+/// How a story's cast differs from the one its system prompt holds (see
+/// [`cast_since`]).
+#[derive(Default)]
+pub(super) struct CastSince<'a> {
+    /// Members who joined, or changed what the prompt says of them.
+    pub changed: Vec<&'a CastMember>,
+    /// Names, as the prompt gives them, of those who left the story.
+    pub gone: Vec<&'a str>,
 }
 
 /// Example dialogue as the model reads it: card separators (`<START>`) and
@@ -358,13 +391,14 @@ pub(super) fn lore_start(entries: &[Entry]) -> usize {
 }
 
 /// What a story is like right now, sent after the latest message: the
-/// `scene`, who of the `cast` is in it and who is elsewhere, the `lore` the
+/// `scene`, who of the `cast` is in it and who is elsewhere, how the cast
+/// differs from the prompt's (`since`), the `lore` the
 /// latest turns call for, the `memories`, and the user's `direction` and
 /// `note`, which weigh most there, near the end; then, last, one line on
 /// what to do now that leaves the `player` (their name) to the user.
 pub(super) fn story_state(
     (player, newcomers): (Option<&str>, &[String]),
-    cast: &[CastMember],
+    (cast, since): (&[CastMember], &CastSince<'_>),
     lore: &[String],
     memories: &[String],
     scene: &str,
@@ -386,6 +420,26 @@ pub(super) fn story_state(
     let absent: Vec<&str> = cast.iter().filter(|m| !m.present).map(|m| m.name.as_str()).collect();
     if !absent.is_empty() {
         let _ = write!(state, "\n\n# Elsewhere\n\n{ELSEWHERE} {}", absent.join(", "));
+    }
+    if !since.gone.is_empty() {
+        let _ = write!(state, "\n\n# Gone\n\n{GONE} {}", since.gone.join(", "));
+    }
+    if !since.changed.is_empty() {
+        let user = player.unwrap_or("the user");
+        let _ = write!(state, "\n\n# Cast since\n\n{CAST_SINCE}");
+        for member in &since.changed {
+            write_member(&mut state, member, user);
+            let name = Some(member.name.as_str());
+            let always: Vec<String> = member
+                .lore
+                .iter()
+                .filter(|e| e.constant)
+                .map(|e| macros(&e.content, name, user).into_owned())
+                .collect();
+            if !always.is_empty() {
+                let _ = write!(state, "\n\n### What always holds\n\n{}", always.join("\n\n"));
+            }
+        }
     }
     if !lore.is_empty() {
         let _ = write!(state, "\n\n# Lore\n\n{LORE}\n\n{}", lore.join("\n\n"));
@@ -962,6 +1016,10 @@ impl Chat {
         };
         conversation.retry = None;
         conversation.updated = unix_now();
+        // The prompt just written holds this cast, until the next summary.
+        if conversation.prompt_cast.is_none() {
+            conversation.prompt_cast = Some(conversation.cast.clone());
+        }
         let mut history: Vec<StoredMessage> = conversation.entries.iter().map(|e| e.message.clone()).collect();
         let mut message = StoredMessage::new(Role::Assistant, String::new());
         let mut at = history.len();
@@ -1366,6 +1424,9 @@ impl Chat {
             return;
         }
         actions.push(Action::SaveSession(conversation.to_session()));
+        // The history starts over from the summary, and so does any cache:
+        // the prompt is written with the cast as it is now.
+        conversation.prompt_cast = None;
         self.start_request(id, Ask::Reply, 0, actions);
     }
 
@@ -1518,7 +1579,7 @@ mod tests {
             lore_in_play(&world_lore, std::slice::from_ref(&mira), "Gale: Two ALES at the lantern, please.", "Gale");
         assert_eq!(found, ["The Lantern is Gale's inn.", "Mira brews her own ale."]);
         assert!(lore_in_play(&world_lore, &[], "Nothing here.", "Gale").is_empty());
-        let state = story_state((None, &[]), &[], &found, &[], "", (Direction::default(), ""));
+        let state = story_state((None, &[]), (&[], &CastSince::default()), &found, &[], "", (Direction::default(), ""));
         assert!(state.contains(&format!("# Lore\n\n{LORE}\n\nThe Lantern is Gale's inn.")));
 
         // A story opened by a greeting starts with the user, for providers that need it.
@@ -1554,7 +1615,14 @@ mod tests {
     #[test]
     fn the_story_state_rides_on_the_latest_message() {
         let member = |name: &str, present: bool| CastMember { name: name.into(), present, ..CastMember::default() };
-        let nobody = story_state((None, &[]), &[member("Peeta", false)], &[], &[], "", (Direction::default(), ""));
+        let nobody = story_state(
+            (None, &[]),
+            (&[member("Peeta", false)], &CastSince::default()),
+            &[],
+            &[],
+            "",
+            (Direction::default(), ""),
+        );
         assert!(
             nobody.starts_with(STATE) && nobody.contains(NOBODY_HERE) && nobody.contains(&format!("{ELSEWHERE} Peeta"))
         );
@@ -1562,7 +1630,7 @@ mod tests {
         let memories = ["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
         let full = story_state(
             (Some("Gale"), &[]),
-            &[member("Katniss", true), member("Rue", true)],
+            (&[member("Katniss", true), member("Rue", true)], &CastSince::default()),
             &[],
             &memories,
             " The woods. ",
@@ -1578,17 +1646,27 @@ mod tests {
                 && nobody.ends_with("stop where the user's character can respond.")
         );
         // Names the user brought in who are not cast come just before what to do now.
-        let named = story_state((Some("Gale"), &["Cato".to_owned()]), &[], &[], &[], "", (Direction::default(), ""));
+        let named = story_state(
+            (Some("Gale"), &["Cato".to_owned()]),
+            (&[], &CastSince::default()),
+            &[],
+            &[],
+            "",
+            (Direction::default(), ""),
+        );
         let (new, last) = (named.find("# Someone new").expect("a section"), named.rfind(&turn).expect("the turn"));
         assert!(new < last && named.contains("names Cato, not in the cast"), "{named}");
         // Creativity and length come before the note; at their defaults they say nothing.
         let wild = Direction { creativity: Creativity::Wild, length: Length::Short };
-        let directed = story_state((None, &[]), &[], &[], &[], "", (wild, "Slow burn."));
+        let directed = story_state((None, &[]), (&[], &CastSince::default()), &[], &[], "", (wild, "Slow burn."));
         let direction = directed.split("# Direction").nth(1).expect("a direction section");
         let (bold, short, note) =
             (direction.find("Go wild"), direction.find("Keep replies short"), direction.find("Slow burn."));
         assert!(bold < short && short < note && bold.is_some(), "{direction}");
-        assert!(!story_state((None, &[]), &[], &[], &[], "", (Direction::default(), " ")).contains("# Direction"));
+        assert!(
+            !story_state((None, &[]), (&[], &CastSince::default()), &[], &[], "", (Direction::default(), " "))
+                .contains("# Direction")
+        );
         assert_eq!((temperature(Creativity::Balanced), temperature(Creativity::Grounded)), (None, Some(0.6)));
 
         // After the prompt, or after the result of the last call.
@@ -1601,6 +1679,45 @@ mod tests {
         let mut items = vec![InputItem::text(Role::Assistant, "Hello.")];
         attach_state(&mut items, "STATE");
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn the_prompt_keeps_its_cast_until_a_summary() {
+        let member = |id: &str, description: &str| CastMember {
+            id: id.into(),
+            name: id.into(),
+            description: description.into(),
+            present: true,
+            ..CastMember::default()
+        };
+        let held = vec![member("Katniss", "A hunter."), member("Boggs", "A soldier.")];
+        // Nothing held yet: the prompt is written with the cast as it is.
+        let none = cast_since(None, &held);
+        assert!(none.changed.is_empty() && none.gone.is_empty());
+        assert!(cast_since(Some(&held), &held).changed.is_empty(), "nothing changed");
+
+        // Since: Rue joined, Katniss was described anew, Boggs died; moving
+        // in and out of the scene is the state's anyway.
+        let mut katniss = member("Katniss", "The Mockingjay.");
+        katniss.present = false;
+        let cast = vec![katniss, member("Rue", "A girl.")];
+        let since = cast_since(Some(&held), &cast);
+        let names: Vec<&str> = since.changed.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!((names, since.gone.clone()), (vec!["Katniss", "Rue"], vec!["Boggs"]));
+        let mut away = held.clone();
+        away[1].present = false;
+        assert!(cast_since(Some(&held), &away).changed.is_empty(), "leaving the scene is no change");
+
+        // The prompt, written with what it holds, stays as it was.
+        let world = Some(("Panem", "Districts.", &[][..]));
+        assert_eq!(story_prompt(world, None, &held), story_prompt(world, None, &held));
+        assert!(!story_prompt(world, None, &held).contains("Rue"));
+        // The state says what changed, after who is where.
+        let state = story_state((Some("Gale"), &[]), (&cast, &since), &[], &[], "", (Direction::default(), ""));
+        let (gone, joined) = (state.find("# Gone").unwrap(), state.find("# Cast since").unwrap());
+        assert!(state.find("# In the scene").unwrap() < gone && gone < joined, "{state}");
+        assert!(state.contains(&format!("{GONE} Boggs")));
+        assert!(state.contains("## Katniss\n\nThe Mockingjay.") && state.contains("## Rue\n\nA girl."), "{state}");
     }
 
     #[test]
@@ -1680,8 +1797,10 @@ mod tests {
 
     #[test]
     fn compaction_budget() {
-        assert_eq!(compact_limit(0), 96_000);
-        assert_eq!(compact_limit(200_000), 150_000);
+        // Three quarters of a small window; never more than the cap.
+        assert_eq!(compact_limit(32_000), 24_000);
+        assert_eq!(compact_limit(0), MAX_CONTEXT, "an unknown window is taken as 128k");
+        assert_eq!(compact_limit(200_000), MAX_CONTEXT);
         assert_eq!(compact_limit(1_000_000), MAX_CONTEXT);
     }
 

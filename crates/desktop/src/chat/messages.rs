@@ -456,6 +456,8 @@ impl Chat {
         let mut effects = Effects::default();
         let entry_count = conversation.entries.len();
         let mut turn_top = y;
+        // Whom replies took out of the story: their earlier bubbles keep their faces.
+        let departed = departed(&conversation.entries);
         for (index, entry) in conversation.entries.iter_mut().enumerate() {
             let live = live_entry == Some(entry.id);
             let editing = edit_height(entry.id);
@@ -496,7 +498,7 @@ impl Chat {
                 for (k, (_, character)) in slots.iter().enumerate().filter(|(_, (id, _))| *id == entry.id) {
                     let field = if let Some(name) = character {
                         // Where the bubble was: under the name, beside the portrait.
-                        let people = (&conversation.cast[..], player.as_ref(), library);
+                        let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
                         let (column, _) = speaker(p, people, name, (x, top), width, 0.0);
                         Rect::new(column, top + NAME_H, width - AVATAR - AVATAR_GAP, field_heights[k])
                     } else {
@@ -537,7 +539,7 @@ impl Chat {
                 } else if entry.said(story) {
                     // The user's turn reads like the cast's: their character speaks.
                     let name = player.as_ref().map_or("You", |p| p.name.as_str());
-                    let people = (&conversation.cast[..], player.as_ref(), library);
+                    let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
                     let (column, ink) = speaker(p, people, name, (x, area.y), width, 0.0);
                     boxed = Rect::new(column, area.y + NAME_H, area.right() - column, bottom - area.y - NAME_H);
                     let (fill, border) = bubble_colors(&t, ink);
@@ -705,7 +707,7 @@ impl Chat {
                             } else {
                                 0.0
                             };
-                            let people = (&conversation.cast[..], player.as_ref(), library);
+                            let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
                             let (column, ink) = speaker(p, people, character, (x, y), width, glow);
                             // Every bubble spans the column, whatever its text.
                             let bubble = Rect::new(
@@ -991,15 +993,16 @@ fn turn_buttons(p: &mut Painter, ui: &mut Ui, right: f32, y: f32, buttons: &Turn
     clicked
 }
 
-/// Draws the portrait of whoever `name` means in the story (a cast member
-/// or the user's character, with the library that holds the images) at
+/// Draws the portrait of whoever `name` means in the story (a cast member,
+/// the user's character, or someone `departed`, with the library that
+/// holds the images) at
 /// `(x, top)`, ringed in their colour, and their name beside it in that
 /// colour, in a column `width` wide: their name now, even when the reply
 /// used an older or shorter one. `glow` (0 to 1) brightens the ring while
 /// they speak. Returns where their bubble starts, and their colour.
 fn speaker(
     p: &mut Painter,
-    (cast, player, library): (&[CastMember], Option<&Player>, &LibraryView),
+    (cast, player, library, departed): (&[CastMember], Option<&Player>, &LibraryView, &[CastMember]),
     name: &str,
     (x, top): (f32, f32),
     width: f32,
@@ -1012,7 +1015,13 @@ fn speaker(
         Some(Who::Player) => {
             player.map_or((name, "", ""), |p| (p.name.as_str(), p.portrait.as_str(), p.color.as_str()))
         }
-        None => (name, "", ""),
+        None => match names::resolve(departed, None, name) {
+            Some(Who::Member(index)) => {
+                let m = &departed[index];
+                (m.name.as_str(), m.portrait.as_str(), m.color.as_str())
+            }
+            _ => (name, "", ""),
+        },
     };
     let ink = theme::character_color(&p.theme, shown, color);
     let face = Rect::new(x, top, AVATAR, AVATAR);
@@ -1025,6 +1034,14 @@ fn speaker(
     label.truncate(p.fonts, width - AVATAR - AVATAR_GAP);
     p.text(&label, column + 2.0, top + (NAME_H - 4.0 - label.height()) * 0.5, ink);
     (column, ink)
+}
+
+/// The members the replies in `entries` took out of the story for good, as
+/// they were then, latest first: their earlier bubbles keep their portrait
+/// and colour. Empty (and nothing allocated) in a story nobody left.
+fn departed(entries: &[Entry]) -> Vec<CastMember> {
+    let removed = entries.iter().rev().filter_map(|e| e.message.change.as_ref()).flat_map(|c| &c.removed);
+    removed.map(|(_, member)| member.clone()).collect()
 }
 
 /// A bubble's fill and border, tinted with its speaker's colour `ink`.

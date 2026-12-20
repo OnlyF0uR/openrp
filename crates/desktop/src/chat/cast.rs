@@ -158,7 +158,8 @@ impl Chat {
         if let Some(partner) = conversation.chat_partner() {
             return super::stream::chat_prompt(partner, conversation.player.as_ref(), world);
         }
-        super::stream::story_prompt(world, conversation.player.as_ref(), &conversation.cast)
+        let cast = conversation.prompt_cast.as_deref().unwrap_or(&conversation.cast);
+        super::stream::story_prompt(world, conversation.player.as_ref(), cast)
     }
 
     /// The story state sent after the latest message of conversation `id`:
@@ -194,7 +195,7 @@ impl Chat {
         });
         Some(super::stream::story_state(
             (conversation.player.as_ref().map(|p| p.name.as_str()), &newcomers),
-            &conversation.cast,
+            (&conversation.cast, &super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast)),
             &lore,
             &conversation.memories,
             &conversation.scene,

@@ -422,14 +422,19 @@ pub struct StoredMessage {
 }
 
 /// What a reply changed in its story: each cast member it touched, as they
-/// were before (`None` when it added them) and after, the scene before and
-/// after when it set a new one, and the memories it added.
+/// were before (`None` when it added them) and after, those it took out of
+/// the story, the scene before and after when it set a new one, and the
+/// memories it added.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoryChange {
     /// (before, after) of each member it added or changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cast: Vec<(Option<CastMember>, CastMember)>,
+    /// Members it took out of the story for good (one who died), as they
+    /// were before, with where they stood in the cast.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<(usize, CastMember)>,
     /// (before, after) of the scene, if it set one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene: Option<(String, String)>,
@@ -441,7 +446,7 @@ pub struct StoryChange {
 impl StoryChange {
     /// What turned `cast` and `scene` into `cast_after` and `scene_after`
     /// while `remembered` was added to the memories; `None` when nothing
-    /// changed. Tools never remove members or memories.
+    /// changed. Tools never remove memories.
     #[must_use]
     pub fn between(
         cast: &[CastMember],
@@ -454,8 +459,10 @@ impl StoryChange {
             let before = cast.iter().find(|m| m.id == after.id);
             (before != Some(after)).then(|| (before.cloned(), after.clone()))
         });
+        let removed = cast.iter().enumerate().filter(|(_, m)| !cast_after.iter().any(|a| a.id == m.id));
         let change = Self {
             cast: changed.collect(),
+            removed: removed.map(|(index, member)| (index, member.clone())).collect(),
             scene: (scene != scene_after).then(|| (scene.to_owned(), scene_after.to_owned())),
             memories: remembered.to_vec(),
         };
@@ -480,6 +487,12 @@ impl StoryChange {
                 }
             }
         }
+        // Back where they stood, unless someone with their id came back since.
+        for (index, member) in &self.removed {
+            if !cast.iter().any(|m| m.id == member.id) {
+                cast.insert((*index).min(cast.len()), member.clone());
+            }
+        }
         if let Some((before, after)) = &self.scene
             && scene == after
         {
@@ -500,6 +513,9 @@ impl StoryChange {
                 None if !cast.iter().any(|m| m.id == after.id) => cast.push(after.clone()),
                 None => {}
             }
+        }
+        for (_, member) in &self.removed {
+            cast.retain(|m| m != member);
         }
         if let Some((before, after)) = &self.scene
             && scene == before
@@ -1119,8 +1135,23 @@ mod tests {
             "c joins; b was moved in by hand already; the scene stays"
         );
 
+        // A reply that took b out of the story for good: undone, b is back
+        // where they stood, as they were; redone, gone again.
+        let left = vec![member("a", true)];
+        let gone = StoryChange::between(&cast, "", &left, "", &[]).unwrap();
+        assert_eq!(gone.removed, [(1, member("b", false))]);
+        let mut undone = left.clone();
+        gone.undo(&mut undone, &mut String::new(), &mut Vec::new());
+        assert_eq!(undone, cast);
+        gone.redo(&mut undone, &mut String::new(), &mut Vec::new());
+        assert_eq!(undone, left);
+        // Not when someone with their id is back already.
+        let mut back = vec![member("a", true), member("b", true)];
+        gone.undo(&mut back, &mut String::new(), &mut Vec::new());
+        assert_eq!(back.len(), 2);
+
         let mut message = StoredMessage::new(Role::Assistant, String::new());
-        message.change = Some(change);
+        message.change = Some(gone);
         let json = serde_json::to_string(&message).unwrap();
         assert_eq!(serde_json::from_str::<StoredMessage>(&json).unwrap(), message);
     }

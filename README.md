@@ -122,7 +122,10 @@ cargo clippy --workspace --all-targets
   the app makes it describe them next (`tool_choice` forced to `create_character`, once a
   reply). `create_character` also adds someone who matters but is not acting yet. When the
   place or ambiance changes (you walk into a house, night falls), `speak` sets the new scene,
-  and members who stay behind or walk off go in its `leave`.
+  and members who stay behind or walk off go in its `leave`. One who dies, or leaves the story
+  for good, goes in its `gone` and is taken out of the cast, so they stop filling the prompt
+  (the memories and summaries keep what happened; their earlier bubbles keep their portrait and
+  colour, and undoing the turn brings them back).
 - **Your character is yours**: the model plays everyone else and never writes for you. The rule
   stands in the prompt beside your character, in the tool's schema, and as the last line of
   every story state, where models weigh it most. A `speak` call that writes for your character
@@ -144,7 +147,10 @@ cargo clippy --workspace --all-targets
   note in the reply and undone with it.
 - **Prompt caching**: the system prompt holds what rarely changes (the rules, the world, your
   character and the whole cast, described, with their example dialogue, and the lore marked
-  Always), so providers cache it with the history after it. What changes every turn (the
+  Always), so providers cache it with the history after it. It is taken once and kept until the
+  next summary: someone who joins or is redescribed in between is described in the story state
+  instead, and someone gone for good is named there, so a cast change never throws the cache
+  away. What changes every turn (the
   scene, who is in it and who is elsewhere, the lore the latest turns mention, the memories and
   your direction, then one line on what to do now) is sent after your latest message as the
   story state, and never saved. A reply's calls go back together, then their results, as the
@@ -166,7 +172,8 @@ cargo clippy --workspace --all-targets
 - **Reliable replies**: dropped connections, rate limits and server errors are retried
   automatically (as long as the server's `Retry-After` asks, if it does); TLS and certificate
   failures are shown at once. When a conversation outgrows the model's context, the model
-  summarises it, for a story as a story-so-far (events, where each character stands, how they
+  summarises it (at three quarters of its window, and at 64k tokens at most, as a long
+  history costs every reply and dilutes the model's attention), for a story as a story-so-far (events, where each character stands, how they
   speak, open threads), and carries on from the summary with the latest turns still word for
   word, so the characters keep their voices (the full history stays visible). A model that
   answers in plain text instead of through the characters is asked once more, then told to
