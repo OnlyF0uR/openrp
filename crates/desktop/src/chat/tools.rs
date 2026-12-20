@@ -7,7 +7,10 @@
 //!   required field: models skip a separate tool far more often). One call
 //!   can hold several speakers, so a scene where three characters react
 //!   plays out in order. A cast member who acts moves into the scene; those
-//!   in `leave` move out. A non-empty `scene` (required, so the model weighs
+//!   in `leave` move out, and those in `gone` (one who died) leave the story
+//!   for good: out of the cast, so they no longer take room in every
+//!   request (what happened to them stays in the turns, the summaries and
+//!   the memories). A non-empty `scene` (required, so the model weighs
 //!   it every turn) sets where the story is now and what it is like there.
 //!   Stories saved before `messages` call the field `lines`; both are read.
 //!   The user's character is never the model's to play: a call is cut where
@@ -107,6 +110,11 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                     "leave": {
                         "type": "array",
                         "description": "Cast members who leave the scene this turn. Usually empty.",
+                        "items": { "type": "string" }
+                    },
+                    "gone": {
+                        "type": "array",
+                        "description": "Cast members who leave the story for good this turn: they died, or will never return. They are taken out of the cast. Usually empty.",
                         "items": { "type": "string" }
                     }
                 },
@@ -823,6 +831,16 @@ pub fn run(
             if !left.is_empty() {
                 notes.push(format!("Left the scene: {}.", left.join(", ")));
             }
+            // Out of the story for good: out of the cast.
+            let mut gone = Vec::new();
+            for name in args.get("gone").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                if let Some(Who::Member(index)) = names::resolve(cast, player, name) {
+                    gone.push(cast.remove(index).name);
+                }
+            }
+            if !gone.is_empty() {
+                notes.push(format!("Out of the story for good: {}.", gone.join(", ")));
+            }
             let new_scene = field(&args, "scene");
             if !new_scene.trim().is_empty() {
                 new_scene.trim().clone_into(scene);
@@ -993,7 +1011,8 @@ pub fn parts<'a>(calls: impl Iterator<Item = (&'a str, &'a str)>, user: impl Fn(
 
 /// What a finished story reply shows: its [`parts`], with notes for what
 /// its calls really changed, as its `change` record holds it. Newcomers
-/// join before anyone speaks; departures and new memories follow. A call
+/// join before anyone speaks; departures (from the scene or the story) and
+/// new memories follow. A call
 /// that changed nothing (casting someone already cast, sending away
 /// someone already gone, remembering a known fact) shows nothing.
 #[must_use]
@@ -1015,6 +1034,7 @@ pub fn reply_parts(message: &StoredMessage) -> Vec<Part> {
     let left =
         change.cast.iter().filter(|(before, after)| before.as_ref().is_some_and(|b| b.present) && !after.present);
     parts.extend(left.map(|(_, after)| note(&after.name, "leaves the scene")));
+    parts.extend(change.removed.iter().map(|(_, member)| note(&member.name, "leaves the story for good")));
     let renamed = change
         .cast
         .iter()
@@ -1102,7 +1122,8 @@ pub fn parse(markdown: &str) -> Vec<Part> {
 /// keeping its scene, arrivals, departures and results; other calls stay.
 /// With no speak call yet, one is added.
 pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
-    let (mut scene, mut introduce, mut leave, mut outputs) = (String::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut scene, mut introduce, mut leave, mut gone) = (String::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut outputs = Vec::new();
     let (mut at, mut call_id, mut extra) = (None, None, None);
     let mut kept = Vec::with_capacity(calls.len());
     for result in calls.drain(..) {
@@ -1120,6 +1141,7 @@ pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
             }
             introduce.extend(args.get("introduce").and_then(Value::as_array).into_iter().flatten().cloned());
             leave.extend(args.get("leave").and_then(Value::as_array).into_iter().flatten().cloned());
+            gone.extend(args.get("gone").and_then(Value::as_array).into_iter().flatten().cloned());
         }
         if !result.output.is_empty() {
             outputs.push(result.output);
@@ -1132,7 +1154,8 @@ pub fn respeak(calls: &mut Vec<ToolResult>, said: &[(&str, &str)]) {
         .collect();
     if !messages.is_empty() {
         let arguments =
-            json!({ "scene": scene, "introduce": introduce, "messages": messages, "leave": leave }).to_string();
+            json!({ "scene": scene, "introduce": introduce, "messages": messages, "leave": leave, "gone": gone })
+                .to_string();
         let call = ToolCall {
             call_id: call_id.unwrap_or_else(|| format!("call_{}", new_id())),
             name: SPEAK.into(),
@@ -1494,6 +1517,35 @@ mod tests {
         let mut long = call(REMEMBER, &json!({ "memories": ["é".repeat(1000)] }));
         run(&mut long, &mut cast, &mut scene, &mut memories, None);
         assert_eq!(memories[2].chars().count(), MEMORY_LIMIT);
+    }
+
+    #[test]
+    fn the_dead_leave_the_cast() {
+        let mut cast = vec![member("Katniss", true), member("Boggs", true), member("Haymitch", false)];
+        let gale = Player { name: "Gale".into(), ..Player::default() };
+        let (mut scene, mut memories) = (String::new(), Vec::new());
+        let before = cast.clone();
+        let speak = json!({
+            "scene": "",
+            "introduce": [],
+            "messages": [{ "character": "Boggs", "text": "Go on without me." }],
+            "gone": ["boggs", "Gale", "Nobody"],
+        });
+        let mut call = call(SPEAK, &speak);
+        let output = run(&mut call, &mut cast, &mut scene, &mut memories, Some(&gale));
+        assert!(output.contains("Out of the story for good: Boggs."), "{output}");
+        assert_eq!(cast.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Katniss", "Haymitch"], "not the player");
+        assert!(memories.is_empty(), "what happened stays in the turns and the summaries");
+        let mut reply = StoredMessage::new(Role::Assistant, String::new());
+        reply.change = openrp_core::StoryChange::between(&before, "", &cast, "", &[]);
+        reply.tool_calls.push(ToolResult { call, output });
+        assert_eq!(
+            reply_parts(&reply),
+            [said("Boggs", "Go on without me."), Part::Note("Boggs leaves the story for good".into())]
+        );
+        // An edit of the reply keeps them gone.
+        respeak(&mut reply.tool_calls, &[("Boggs", "Go.")]);
+        assert!(reply.tool_calls[0].call.arguments.contains(r#""gone":["boggs","Gale","Nobody"]"#));
     }
 
     #[test]

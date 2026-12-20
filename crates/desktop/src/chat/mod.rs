@@ -431,6 +431,13 @@ struct Conversation {
     world: Option<String>,
     /// The characters taking part, present in the scene or not.
     cast: Vec<CastMember>,
+    /// The cast as the system prompt holds it: taken at the first request
+    /// and again after each summary (when the cache starts over anyway),
+    /// so whoever joins, changes or dies in between rides on the story
+    /// state instead of rewriting the prompt and with it every cached
+    /// token after it (see `stream::cast_since`). In memory only: a
+    /// restart takes it afresh.
+    prompt_cast: Option<Vec<CastMember>>,
     /// Who the user plays; `None` until they say.
     player: Option<Player>,
     /// Where the story is now and what it is like, as the model set it.
@@ -483,6 +490,7 @@ impl Conversation {
             preview: String::new(),
             world: None,
             cast: Vec::new(),
+            prompt_cast: None,
             player: None,
             scene: String::new(),
             memories: Vec::new(),
@@ -2736,12 +2744,20 @@ mod tests {
         // The reply used most of the (default) window.
         finish_saying(&mut chat, &job, "ok", Completion { usage: Usage::new(120_000, 1_000), ..Completion::default() });
 
+        // Rue joins after the prompt was written: it stays as it was, cached,
+        // and she rides on the story state until the summary.
+        let rue =
+            CastMember { id: "rue".into(), name: "Rue".into(), description: "A girl.".into(), ..CastMember::default() };
+        chat.current().cast.push(rue);
         let summary = start(&mut chat, "second");
+        assert_eq!(summary.instructions, job.instructions, "the prompt is unchanged");
         assert!(summary.history.last().is_some_and(|m| m.role == Role::User && m.content.contains("summary")));
         chat.stream_event(summary.conversation, summary.stream, StreamEvent::Text("They said first.".into()));
         let actions =
             finish(&mut chat, &summary, Completion { usage: Usage::new(121_000, 50), ..Completion::default() });
         let reply = next_send(actions).expect("the reply");
+        assert!(reply.instructions.contains("## Rue\n\nA girl."), "the summary's restart writes her into the prompt");
+        assert!(!reply.state.as_deref().unwrap_or_default().contains("# Cast since"));
         let items = input_items(&reply.history);
         assert_eq!(items.len(), 2, "the summary, then the new prompt word for word");
         assert!(matches!(&items[0], InputItem::Message { text, .. } if text.contains("They said first.")));
@@ -3031,7 +3047,9 @@ mod tests {
         assert!(
             items.iter().any(|i| matches!(i, InputItem::ToolOutput { output, .. } if output.contains("Cato joined")))
         );
-        assert!(next.instructions.contains("## Cato"), "the new character is in the prompt");
+        // The system prompt keeps its cast for the cache; the newcomer rides on the state.
+        assert!(!next.instructions.contains("## Cato"));
+        assert!(next.state.as_deref().is_some_and(|s| s.contains("# Cast since") && s.contains("## Cato")));
 
         // Speech ends the turn; its result goes back with the next prompt.
         let spoken = ToolCall {
@@ -3128,7 +3146,7 @@ mod tests {
         assert_eq!(calls[0].output, "Spoken.", "Mira was created before she spoke");
         let follow = start(&mut chat, "A beer, please.");
         assert!(
-            follow.instructions.contains("## Mira")
+            follow.state.as_deref().is_some_and(|s| s.contains("## Mira\n\nThe barkeep."))
                 && !follow.state.as_deref().is_some_and(|s| s.contains("No one is in the scene yet"))
         );
     }
