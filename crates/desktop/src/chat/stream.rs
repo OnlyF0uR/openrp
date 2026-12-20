@@ -800,18 +800,15 @@ impl Conversation {
             && self.entries.last().is_some_and(|e| e.message.is_reply() && !e.message.content.trim().is_empty())
     }
 
-    /// The model owes a reply and nothing is on its way: the last prompt or
-    /// summary was never answered, because the request failed, was stopped
-    /// or the app closed. Continue sends it.
+    /// The model owes a reply and nothing is on its way: the last prompt was
+    /// never answered, because the request failed, was stopped or the app
+    /// closed. Continue sends it. A summary owes nothing: it sits before the
+    /// prompt it made room for, so one left last is a turn's that was
+    /// deleted.
     pub(super) fn resumable(&self) -> bool {
         self.load == Load::Loaded
             && !self.busy()
-            && self
-                .entries
-                .iter()
-                .rev()
-                .find(|e| !e.message.failed)
-                .is_some_and(|e| e.message.role == Role::User || e.message.compaction)
+            && self.entries.iter().rev().find(|e| !e.message.failed).is_some_and(|e| e.message.role == Role::User)
     }
 }
 
