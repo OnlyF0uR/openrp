@@ -2748,6 +2748,18 @@ mod tests {
         assert!(matches!(&items[1], InputItem::Message { text, .. } if text == "second"));
         // The history itself is kept for the user.
         assert!(chat.current().entries.len() >= 4);
+
+        // Deleting the turn the summary was made for leaves the summary,
+        // and nothing owed: no Continue, and the next prompt is not
+        // summarised again.
+        finish_saying(&mut chat, &reply, "ok", Completion::default());
+        let prompt = chat.current().entries.iter().rposition(|e| e.message.role == Role::User).expect("a prompt");
+        chat.delete_turn(prompt, &mut Vec::new());
+        let c = chat.current();
+        assert!(c.entries.last().is_some_and(|e| e.message.compaction), "the summary stays");
+        assert!(!c.resumable(), "a summary left last is no reply owed");
+        let third = start(&mut chat, "third");
+        assert!(third.history.iter().all(|m| !m.content.contains("summary")), "no second summary");
     }
 
     #[test]
