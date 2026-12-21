@@ -270,8 +270,6 @@ pub mod icon {
     pub const DICES: char = '\u{e2c5}';
     /// A light bulb (`lightbulb`): ideas for what to do next.
     pub const IDEA: char = '\u{e1c2}';
-    /// Layers: what the model reads.
-    pub const LAYERS: char = '\u{e529}';
     /// A triangle (`play`): go on.
     pub const PLAY: char = '\u{e13c}';
     /// An hourglass: time goes by.

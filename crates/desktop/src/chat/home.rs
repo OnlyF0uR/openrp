@@ -15,6 +15,7 @@ use super::{Chat, Conversation, Load, PRIMARY_KEY, Page};
 use crate::app::Action;
 use crate::library::{Kind, Record, portrait, shade};
 use crate::paint::{Painter, Rect, fade, mix};
+use crate::starters::{self, Pick};
 use crate::text::{FontId, Style};
 use crate::theme;
 use crate::ui::{Ui, icon, id, keycap, logo};
@@ -50,18 +51,36 @@ enum Click {
     Create(Kind),
     /// Read character cards from other apps.
     Import,
+    /// Add this starter to the library and begin with it.
+    Begin(Pick),
 }
 
 /// One tile of a row: a record, or the way to its whole page.
 enum Tile<'a> {
     Record(&'a Record, Kind),
+    Starter(Pick),
     More(Kind, usize),
 }
 
 /// The tiles of a row of `kind` with room for `columns`: the `records` that
 /// fit, and when some do not (or there are none) one leading to the rest.
+///
+/// While all of them are starters (or there are none), the starters not
+/// picked yet fill the row.
 fn row(records: Vec<&Record>, kind: Kind, columns: usize) -> Vec<Tile<'_>> {
     let total = records.len();
+    let has = |id: &str| records.iter().any(|r| r.id == id);
+    if records.iter().all(|r| starters::is_starter(&r.id)) {
+        let left: Vec<Pick> = match kind {
+            Kind::World => starters::PLACES.iter().filter(|w| !has(&w.id())).map(Pick::Place).collect(),
+            _ => starters::offered().filter(|c| !has(&c.id())).map(Pick::Person).collect(),
+        };
+        let mut tiles: Vec<Tile<'_>> = records.into_iter().map(|r| Tile::Record(r, kind)).collect();
+        tiles.extend(left.into_iter().map(Tile::Starter));
+        tiles.truncate(columns.saturating_sub(1).max(1));
+        tiles.push(Tile::More(kind, total));
+        return tiles;
+    }
     let shown = if total > columns { columns - 1 } else { total };
     let mut tiles: Vec<Tile<'_>> = records.into_iter().take(shown).map(|r| Tile::Record(r, kind)).collect();
     if total > shown || total == 0 {
@@ -170,6 +189,7 @@ impl Chat {
                 self.show(Page::Library(kind));
                 self.library.new_form(kind);
             }
+            Some(Click::Begin(pick)) => actions.push(Action::AddStarter(pick)),
             Some(Click::Import) => {
                 self.show(Page::Library(Kind::Character));
                 actions.push(Action::ImportCards);
@@ -233,12 +253,11 @@ impl Chat {
         let left = card.x + 26.0;
         let wrap = (text_right - left).max(120.0);
         let style = Style { font: FontId::SERIF_ITALIC, size: 14.5, line_height: 1.5 };
-        let words = p.layout(&words, style, Some(wrap.min(520.0)));
-        let words_h = if words.width() > 0.0 { words.height().min(2.0 * words.line_height()) } else { 0.0 };
+        let mut words = p.layout(&words, style, Some(wrap.min(520.0)));
+        words.clamp(p.fonts, 2, wrap.min(520.0));
+        let words_h = if words.width() > 0.0 { words.height() } else { 0.0 };
         let mut y = card.bottom() - 22.0 - words_h;
-        let saved = p.push_clip(Rect::new(left, y, wrap, words_h));
         p.text(&words, left, y, fade(t.on_scrim, 0.82));
-        p.set_clip(saved);
         let mut title = p.layout(title, theme::DISPLAY, None);
         title.truncate(p.fonts, wrap);
         y -= title.height() + 4.0;
@@ -286,6 +305,7 @@ impl Chat {
         let radius = theme::RADIUS + 2.0;
         let key = match tile {
             Tile::Record(record, _) => id(("home", &record.id)),
+            Tile::Starter(pick) => id(("home-starter", starter(*pick).0)),
             Tile::More(kind, _) => id(("home-more", kind.plural())),
         };
         let hovered = ui.hovered(rect);
@@ -312,6 +332,22 @@ impl Chat {
                     p.label("★", Style::regular(13.0), card.right() - 22.0, card.y + 8.0, t.accent);
                 }
                 if *kind == Kind::World { Click::Play(record.id.clone()) } else { Click::Chat(record.id.clone()) }
+            }
+            Tile::Starter(pick) => {
+                let (name, line, color, path) = starter(*pick);
+                portrait(p, Some(&path), (name, color), card, radius);
+                shade(p, card, BAND + 64.0, radius);
+                let mut line = p.layout(line, theme::TINY, Some(card.w - 20.0));
+                line.clamp(p.fonts, 2, card.w - 20.0);
+                let mut y = card.bottom() - 10.0 - line.height();
+                p.text(&line, card.x + 10.0, y, fade(t.on_scrim, 0.72));
+                let mut name = p.layout(name, theme::LABEL, None);
+                name.truncate(p.fonts, card.w - 20.0);
+                y -= name.height() + 1.0;
+                p.text(&name, card.x + 10.0, y, t.on_scrim);
+                let ink = if color.is_empty() { t.accent } else { theme::character_color(&t, "", color) };
+                p.bordered(card, [0.0; 4], radius, 1.0, mix(t.border, ink, 0.25 + 0.5 * hover));
+                Click::Begin(*pick)
             }
             Tile::More(kind, total) => {
                 p.bordered(
@@ -355,6 +391,14 @@ impl Chat {
             }
         }
         None
+    }
+}
+
+/// A starter's name, line, colour (a world has none) and picture.
+fn starter(pick: Pick) -> (&'static str, &'static str, &'static str, String) {
+    match pick {
+        Pick::Person(person) => (person.name, person.line, person.color, person.picture()),
+        Pick::Place(place) => (place.name, place.line, "", place.picture()),
     }
 }
 

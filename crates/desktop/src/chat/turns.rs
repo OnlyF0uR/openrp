@@ -9,6 +9,7 @@
 //! * Regenerate (last turn only) sends its prompt again, as if just sent.
 //!   The replies it had are kept as a swipe: the last turn's ‹ › switch
 //!   between every reply its prompt got.
+//! * Branch copies the story up to here, to take it another way.
 //! * Delete removes the prompt and everything that answered it.
 //!
 //! Regenerating, swiping, or deleting the last turn rewinds the story too:
@@ -352,6 +353,32 @@ impl Chat {
         actions.push(Action::SaveSession(conversation.to_session()));
         self.selection = None;
         self.turn_edit = None;
+    }
+
+    /// Copies the story as it was at the end of the turn holding entry
+    /// `index` and opens the copy, to take it another way from there: what
+    /// the turns after it changed is undone, in the copy alone.
+    pub(super) fn branch(&mut self, index: usize, actions: &mut Vec<Action>) {
+        let conversation = self.current();
+        if !conversation.settled() || index >= conversation.entries.len() {
+            return;
+        }
+        let end = turn(&conversation.entries, index).end;
+        let mut session = conversation.to_session();
+        let now = openrp_core::unix_now();
+        (session.id, session.created, session.updated) = (openrp_core::new_id(), now, now);
+        super::as_copy(&mut session);
+        let copy = self.adopt(session, actions);
+        self.select(copy);
+        let conversation = self.current();
+        let later = end..conversation.entries.len();
+        if !later.is_empty() {
+            conversation.rewind(later.clone());
+            conversation.forget(&later);
+            conversation.entries.truncate(end);
+            actions.push(Action::SaveSession(conversation.to_session()));
+        }
+        self.stick_to_bottom = true;
     }
 
     /// Deletes the turn holding entry `index`: its prompt and every reply

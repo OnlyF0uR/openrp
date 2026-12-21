@@ -153,6 +153,15 @@ pub fn tinted(name: &str, about: &str, color: [f32; 3]) -> String {
     format!("{PREFIX}{place}{}:{name}", crate::theme::to_hex(color))
 }
 
+/// The path of a portrait of someone called `name` in silhouette, lit in
+/// their `color` (`#rrggbb`), before the kind of place `about` speaks of.
+/// `head` says how they wear their hair ([`Head::from_key`]).
+#[must_use]
+pub fn person(name: &str, about: &str, color: &str, head: &str) -> String {
+    let place = Place::of(about, seed_of(name)).key();
+    format!("{PREFIX}{place}{color}/{head}:{name}")
+}
+
 /// Whether `path` names a painted picture rather than a file.
 #[must_use]
 pub fn is_painted(path: &str) -> bool {
@@ -164,9 +173,14 @@ pub fn is_painted(path: &str) -> bool {
 #[must_use]
 pub fn paint(path: &str, w: u32, h: u32) -> Option<Vec<u8>> {
     let (key, name) = path.strip_prefix(PREFIX)?.split_once(':')?;
-    // A colour to light it in may follow the place.
+    // Someone standing before it may come last, and a colour to light it
+    // in follow the place.
+    let (key, head) = key.split_once('/').map_or((key, None), |(key, head)| (key, Some(head)));
     let (key, light) = key.split_once('#').unwrap_or((key, ""));
     let place = WORDS.iter().find(|(_, k, _)| *k == key).map(|(place, ..)| *place)?;
+    if let Some(head) = head {
+        return Some(figure(name, place, light, Head::from_key(head), (w, h)));
+    }
     let finer = FINEST.div_ceil(h.max(1)).clamp(1, 6);
     let mut scene = Scene::new(place, seed_of(name));
     if let Some(light) = parse_hex(light).filter(|_| !light.is_empty()) {
@@ -179,7 +193,7 @@ pub fn paint(path: &str, w: u32, h: u32) -> Option<Vec<u8>> {
 
 /// How a painted figure wears their hair (or what they wear over it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Head {
+enum Head {
     /// Cropped.
     Short,
     /// Loose, past the shoulders.
@@ -195,7 +209,7 @@ pub enum Head {
 impl Head {
     /// Reads the name a starter gives it; anything else is [`Head::Short`].
     #[must_use]
-    pub fn from_key(key: &str) -> Self {
+    fn from_key(key: &str) -> Self {
         match key {
             "long" => Self::Long,
             "knot" => Self::Knot,
@@ -207,13 +221,14 @@ impl Head {
 }
 
 /// Paints someone called `name` in silhouette, lit from behind in their
-/// `color` (`#rrggbb`), before a place that fits `about`: RGBA, `w` by `h`.
+/// `color` (`rrggbb`), before `place`: RGBA, `w` by `h`.
 /// Slow: run it on a worker thread.
 #[must_use]
-pub fn figure(name: &str, about: &str, color: &str, head: Head, (w, h): (u32, u32)) -> Vec<u8> {
+#[allow(clippy::many_single_char_names, reason = "coordinates and sizes, named as everywhere in the drawing code")]
+fn figure(name: &str, place: Place, color: &str, head: Head, (w, h): (u32, u32)) -> Vec<u8> {
     let seed = seed_of(name);
     let ink = parse_hex(color).unwrap_or([0.7, 0.62, 0.9]);
-    let mut scene = Scene::new(Place::of(about, seed), seed);
+    let mut scene = Scene::new(place, seed);
     // The sun is the one painted behind them, and its light on water with it.
     let side = if seed & 1 == 0 { 1.0 } else { -1.0 };
     scene.sun = (side * 0.045, -9.0, 0.04);
@@ -491,13 +506,14 @@ impl Scene {
             let sky = self.air((x + ripple * 0.03, up), unit, false);
             let mut color = mix3(scale3(sky, 0.72), self.sky.dark, 0.2 + 0.42 * depth);
             let lane = (x - self.sun.0).abs() / (0.035 + depth * 0.14);
-            let glint = smooth(0.56, 0.74, noise2(x * 34.0, row * 1.7, self.seed ^ 77)) * (-lane * lane).exp();
+            let glint = smooth(0.56, 0.74, noise2(x * 34.0, row * 1.7, self.seed ^ 0x4d)) * (-lane * lane).exp();
             color = mix3(color, self.sky.glow, glint * 0.85);
             return color;
         }
         self.air((x, y), unit, true)
     }
 
+    #[allow(clippy::many_single_char_names, reason = "coordinates and sizes, named as everywhere in the drawing code")]
     fn air(&self, (x, y): (f32, f32), unit: f32, detail: bool) -> Rgb {
         let sky = &self.sky;
         let low = if self.place == Place::Space { 1.35 } else { 0.66 };
@@ -516,7 +532,7 @@ impl Scene {
             for (cell, bright) in [(0.021, 0.55), (0.05, 1.0)] {
                 let (cx, cy) = ((x / cell).floor(), (y / cell).floor());
                 let id = (cx as i32 as u32).wrapping_mul(7919) ^ (cy as i32 as u32).wrapping_mul(104_729);
-                if hash(id, self.seed ^ 21) < 0.34 * many {
+                if hash(id, self.seed ^ 0x15) < 0.34 * many {
                     let (ox, oy) = (0.2 + 0.6 * hash(id, 31), 0.2 + 0.6 * hash(id, 32));
                     let d = (x - (cx + ox) * cell).hypot(y - (cy + oy) * cell);
                     let size = 0.0007 + 0.0013 * hash(id, 33) * bright;
@@ -548,7 +564,7 @@ impl Scene {
         if d < 1.0 + unit / r {
             let depth = (1.0 - d * d).max(0.0).sqrt();
             let light = (dx * -0.62 + dy * -0.42 + depth * 0.66).max(0.0);
-            let bands = fbm2(dx * 0.7, dy * 5.0 + dx * 0.8, self.seed ^ 61);
+            let bands = fbm2(dx * 0.7, dy * 5.0 + dx * 0.8, self.seed ^ 0x3d);
             let face = mix3(self.sky.horizon, self.sky.glow, bands * 0.9);
             let lit = mix3(scale3(self.sky.dark, 0.8), face, (light * 1.25).min(1.0));
             color = mix3(color, lit, smooth(1.0 + unit / r, 1.0 - unit / r, d));
@@ -758,7 +774,7 @@ mod tests {
                 && paint(&lit, 8, 8).unwrap() != paint(&super::path("Mira", "a harbour city"), 8, 8).unwrap()
         );
         assert!(paint("scenery:nowhere:x", 4, 4).is_none() && paint("/a.png", 4, 4).is_none());
-        assert_eq!(figure("Mira", "", "nonsense", Head::Hood, (12, 16)).len(), 12 * 16 * 4);
+        assert_eq!(figure("Mira", Place::Sea, "nonsense", Head::Hood, (12, 16)).len(), 12 * 16 * 4);
     }
 
     /// Paints one of everything, to look at:
@@ -794,7 +810,7 @@ mod tests {
         let colors = ["#5bb8a8", "#e08a5a", "#c77bd1", "#7d8ff0", "#d9b45a"];
         let mut sheet = vec![0_u8; (5 * w * h * 4) as usize];
         for (col, (head, color)) in heads.into_iter().zip(colors).enumerate() {
-            let tile = figure(&format!("Someone {col}"), "a harbour city", color, head, (w, h));
+            let tile = figure(&format!("Someone {col}"), Place::Sea, color, head, (w, h));
             for y in 0..h as usize {
                 let to = (y * 5 * w as usize + col * w as usize) * 4;
                 let from = y * w as usize * 4;

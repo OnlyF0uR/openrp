@@ -19,7 +19,7 @@ use crate::image::ImageAtlas;
 use crate::library::Kind;
 use crate::login::Login;
 use crate::paint::{Painter, Rect};
-use crate::scenery::{Head, figure};
+use crate::starters;
 use crate::text::{Fonts, GlyphAtlas};
 use crate::theme::Scheme;
 use crate::ui::Ui;
@@ -45,7 +45,8 @@ fn snapshots() {
         // Runs side by side share the folder.
         let path = dir.join(format!("{name}.png"));
         if !path.exists() {
-            write_png(&path, (240, 320), &figure(name, "a harbour city", color, head, (240, 320)));
+            let painted = crate::scenery::person(name, "a harbour city", color, head);
+            write_png(&path, (480, 640), &crate::scenery::paint(&painted, 480, 640).expect("a painted path"));
         }
     }
     let fonts = Fonts::load();
@@ -132,8 +133,32 @@ fn snapshots() {
         characters.show(Page::Library(Kind::Character));
         let mut hello = home(&dir);
         hello.chat_with("tobin", true, &mut Vec::new());
+        let mut nudge = story(&dir);
+        nudge.menu = Some(Menu::Steer);
+        let mut ideas = tale(&dir, 0, "The lamp room of the lighthouse; mist against the glass, a bell below.");
+        ideas.ideas = Some(super::steer::Ideas {
+            conversation: ideas.current,
+            entries: ideas.current().entries.len(),
+            lines: vec![
+                "*I take the boathook from the wall.* \"Then we go down together.\"".into(),
+                "\"Three times. It rang three times, Wren. Whose name was it?\"".into(),
+                "*I say nothing, and turn the lamp towards the water.*".into(),
+            ],
+        });
+        let mut context = story(&dir);
+        context.menu = Some(Menu::Context);
+        let mut novel = tale(&dir, 0, "The lamp room of the lighthouse; fog against the glass, a bell below.");
+        novel.set_look(crate::look::Look { layout: crate::look::Layout::Novel, ..crate::look::Look::default() });
+        // A starter picked on Home, just begun.
+        let mut greeting = empty(&dir);
+        let mut persona = Persona { id: "p".into(), name: "Robin".into(), favorite: true, ..Persona::default() };
+        persona.description = "A courier who asks too many questions.".into();
+        persona.portrait = "robin.png".into();
+        greeting.library_loaded(Vec::new(), Vec::new(), vec![persona], Portraits::at(dir.clone()));
+        let juno = starters::offered().nth(2).expect("a third starter");
+        greeting.starter_made(starters::make(starters::Pick::Person(juno), keep(&dir)).0, &mut Vec::new());
         let screens = vec![
-            ("empty", Chat::new(None, Reasoning::Auto, Vec::new())),
+            ("empty", empty(&dir)),
             ("home", home(&dir)),
             ("characters", characters),
             ("chat", chat(&dir)),
@@ -154,6 +179,14 @@ fn snapshots() {
             ("form", form),
             ("rename", rename),
             ("ooc", ooc),
+            ("nudge", nudge),
+            ("ideas", ideas),
+            ("context", context),
+            ("novel", novel),
+            ("noir", tale(&dir, 1, "Oskar's office over the noodle bar, four in the morning; rain on the window.")),
+            ("space", tale(&dir, 2, "The listening lab at the end of deck four, lights down, every screen awake.")),
+            ("snow", tale(&dir, 3, "The throne room at dusk; snow blowing in through the broken window.")),
+            ("greeting", greeting),
         ];
         for (name, mut chat) in screens {
             if scenes.is_ok() && !wanted(&scenes, name) {
@@ -253,7 +286,10 @@ pub(super) fn story(dir: &Path) -> Chat {
         mode: Mode::Story,
         world: Some("w".into()),
         cast: vec![
-            member("m", "Mira Vale", "A lantern-maker with ink-stained hands.", true),
+            CastMember {
+                mind: "The heron is her father's seal, and he has been dead nine years.".into(),
+                ..member("m", "Mira Vale", "A lantern-maker with ink-stained hands.", true)
+            },
             member("t", "Tobin Ashe", "A retired duellist who keeps the tea stall.", true),
             member("o", "Oren", "The harbourmaster.", false),
         ],
@@ -308,12 +344,13 @@ pub(super) fn story(dir: &Path) -> Chat {
 }
 
 /// Portraits painted for the snapshots: a file name, a colour and a head.
-const PEOPLE: [(&str, &str, Head); 5] = [
-    ("mira", "#e8a56a", Head::Knot),
-    ("tobin", "#6fc0ae", Head::Hat),
-    ("sefa", "#8f96f2", Head::Hood),
-    ("wren", "#d9bd6c", Head::Long),
-    ("oren", "#7fa9c9", Head::Short),
+const PEOPLE: [(&str, &str, &str); 6] = [
+    ("robin", "#9db7e8", "long"),
+    ("mira", "#e8a56a", "knot"),
+    ("tobin", "#6fc0ae", "hat"),
+    ("sefa", "#8f96f2", "hood"),
+    ("wren", "#d9bd6c", "long"),
+    ("oren", "#7fa9c9", "short"),
 ];
 
 /// What the snapshots' world is about: it says what picture it gets.
@@ -379,6 +416,160 @@ pub(super) fn library(chat: &mut Chat, dir: &Path) {
         ..Persona::default()
     };
     chat.library_loaded(worlds, characters, vec![wren], Portraits::at(dir.to_path_buf()));
+}
+
+/// The home screen before anything was made: the starters.
+fn empty(dir: &Path) -> Chat {
+    let mut chat = Chat::new(None, Reasoning::Auto, Vec::new());
+    chat.library_loaded(Vec::new(), Vec::new(), Vec::new(), Portraits::at(dir.to_path_buf()));
+    chat
+}
+
+/// Saves a starter's portrait in `dir`.
+fn keep(dir: &Path) -> impl Fn(&[u8]) -> Result<String, String> {
+    let dir = dir.to_path_buf();
+    move |png| {
+        // The same picture under the same name, run after run.
+        let name = format!("starter-{:x}.png", png.len());
+        std::fs::write(dir.join(&name), png).map_err(|e| e.to_string())?;
+        Ok(name)
+    }
+}
+
+/// A story in starter world `index` with its own cast, a few lines in, at
+/// `scene`: the first member's greeting, then an exchange.
+fn tale(dir: &Path, index: usize, scene: &str) -> Chat {
+    let mut chat = empty(dir);
+    let place = &starters::PLACES[index];
+    chat.starter_made(starters::make(starters::Pick::Place(place), keep(dir)).0, &mut Vec::new());
+    let player = Player {
+        name: "Robin".into(),
+        description: "A courier who asks too many questions.".into(),
+        portrait: "robin.png".into(),
+        color: "#9db7e8".into(),
+        ..Player::default()
+    };
+    let conversation = chat.current();
+    conversation.player = Some(player);
+    conversation.scene = scene.into();
+    conversation.title = place.line.into();
+    chat.greet(&mut Vec::new());
+    let (said, answers) = match index {
+        0 => (
+            "*I wrap the blanket tight and look past her, down the stairwell.* \"It just knocked again, didn't it?\"",
+            [
+                (
+                    "Wren Alder",
+                    "sets the kettle down without a sound",
+                    "\"It did.\" *She turns the lamp up one notch.* \"It only does that when somebody answers.\"",
+                    "Robin heard it too. She is not mad, then. That is worse.",
+                ),
+                (
+                    "Corin Hale",
+                    "",
+                    "\"Funny thing,\" *says Corin, who is not laughing.* \"That's the bell I brought up on Thursday. It's in my boat. It hasn't got a clapper.\"",
+                    "Wants to confess about the bell before Maud finds it.",
+                ),
+                (
+                    "Magistrate Maud Pell",
+                    "opens the ledger on the windowsill",
+                    "\"Then I shall need the date, Mr. Hale. And the hour.\" *Her pen hesitates.* \"And what it said.\"",
+                    "Afraid the debt has come due under her own name.",
+                ),
+            ],
+        ),
+        1 => (
+            "\"My sister. She rang me from this street, and then she didn't know who I was.\"",
+            [
+                (
+                    "Oskar Finch",
+                    "takes his hat off the desk and puts it back",
+                    "\"Not lost, then. Emptied.\" *He reaches past the bottle for the soup.* \"Eat. When did she last remember your birthday?\"",
+                    "He has seen this once before, and paid for it.",
+                ),
+                (
+                    "Mei Castellan",
+                    "is somehow already in the doorway, shaking out an umbrella",
+                    "\"Oskar, darling, you've a client. How retro.\" *Her smile finds Robin and softens by a degree.* \"There's a reel for sale tonight. Somebody's whole spring.\"",
+                    "She knows who is selling the reel, and it is somebody she owes.",
+                ),
+                (
+                    "Seven",
+                    "",
+                    "\"I have a recording of a woman laughing,\" *says Seven.* \"I did not know it was somebody's. I am sorry. I liked it.\"",
+                    "Hopes that nobody will ask it to give the laugh back.",
+                ),
+            ],
+        ),
+        2 => (
+            "*I lean in until the static raises the hair on my arms.* \"That's not noise. That's a breath.\"",
+            [
+                (
+                    "Dr. Edda Voll",
+                    "grips the edge of the desk with both hands",
+                    "\"Yes. Yes! Six years, and it breathes in.\" *She laughs, and it comes out wrong.* \"What do you suppose it's about to say?\"",
+                    "It said her name last week. She has told no one.",
+                ),
+                (
+                    "Juno Tak",
+                    "",
+                    "\"Whatever it is, it can say it to the ship's lawyer.\" *Juno hasn't looked away from the window.* \"Doc. How many stars were there an hour ago?\"",
+                    "Counting exits, and seats, and who gets one.",
+                ),
+                ("Brick", "starts, very quietly, to hum", "", "The engine is in tune with it."),
+            ],
+        ),
+        _ => (
+            "\"I'm not here for the crown,\" *I say, and the candles all lean towards me anyway.*",
+            [
+                (
+                    "Ser Rowan Thale",
+                    "steps between you and the throne, as gently as a man in mail can",
+                    "\"Nobody ever is. Mind the third stair. It's loyal.\"",
+                    "The candles never did that for anyone else. He is praying.",
+                ),
+                (
+                    "Ilsabet Voss",
+                    "turns a page she is no longer reading",
+                    "\"Three hundred years I have watched those candles, Ser Rowan, and they have never once been polite.\" *She looks at Robin properly for the first time.* \"How very inconvenient for you.\"",
+                    "Delighted. Finally, something she has not read.",
+                ),
+                (
+                    "Bramble",
+                    "",
+                    "\"Don't sit down,\" *says Bramble.* \"Don't lean on anything. Don't even look tired.\"",
+                    "Knows what the crown costs, and wrote it down somewhere.",
+                ),
+            ],
+        ),
+    };
+    let messages: Vec<serde_json::Value> = answers
+        .iter()
+        .filter(|(_, action, text, _)| !(action.is_empty() && text.is_empty()))
+        .map(|(who, action, text, _)| json!({ "character": who, "action": action, "text": text }))
+        .collect();
+    let mut reply = StoredMessage::new(Role::Assistant, String::new());
+    reply.tool_calls = vec![ToolResult {
+        call: ToolCall {
+            call_id: "t".into(),
+            name: tools::SPEAK.into(),
+            arguments: json!({ "scene": "", "introduce": [], "messages": messages }).to_string(),
+            extra: String::new(),
+        },
+        output: String::new(),
+    }];
+    reply.model = Some("claude-opus-5-5".into());
+    reply.usage = Usage::new(2_310, 284);
+    let ids = (chat.next_id(), chat.next_id());
+    let conversation = chat.current();
+    conversation.entries.push(super::Entry::new(ids.0, StoredMessage::new(Role::User, said.into())));
+    conversation.entries.push(super::Entry::new(ids.1, reply));
+    for (who, .., mind) in answers {
+        if let Some(member) = conversation.cast.iter_mut().find(|m| m.name == who) {
+            member.mind = mind.into();
+        }
+    }
+    chat
 }
 
 /// The home screen, with a library to choose from and a chat behind it.

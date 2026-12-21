@@ -193,6 +193,10 @@ pub struct ResponseRequest<'a> {
     /// Sampling temperature; `None` leaves it to the model. Claude's
     /// Messages API never gets one: current models refuse it.
     pub temperature: Option<f32>,
+    /// Least probability a word may have beside the likeliest (`min_p`),
+    /// which keeps a raised temperature coherent; only for servers known to
+    /// take it. The Messages API never gets one.
+    pub min_p: Option<f32>,
 }
 
 /// What a response must do with its tools.

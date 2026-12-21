@@ -44,11 +44,29 @@ pub(super) enum Command {
     Impersonate,
     /// Has a chat's character carry on their last reply.
     Continue,
+    /// The scene carries on without the user (see `steer.rs`).
+    Go,
+    /// Time passes.
+    Skip,
+    /// Something unexpected happens.
+    Twist,
+    /// Someone new comes in.
+    Arrive,
+    /// Suggests what the user could do next.
+    Ideas,
+    /// Types a roll of the dice (see `dice.rs`).
+    Roll,
 }
 
 impl Command {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 14] = [
         Self::Continue,
+        Self::Go,
+        Self::Skip,
+        Self::Twist,
+        Self::Arrive,
+        Self::Ideas,
+        Self::Roll,
         Self::Impersonate,
         Self::Note,
         Self::Memory,
@@ -69,6 +87,12 @@ impl Command {
             Self::Frame => "frame",
             Self::Impersonate => "impersonate",
             Self::Continue => "continue",
+            Self::Go => "go",
+            Self::Skip => "skip",
+            Self::Twist => "twist",
+            Self::Arrive => "arrive",
+            Self::Ideas => "ideas",
+            Self::Roll => "roll",
         }
     }
 
@@ -83,6 +107,12 @@ impl Command {
             Self::Frame => "New story with this cast and setup",
             Self::Impersonate => "The AI writes your next message",
             Self::Continue => "They carry on their last reply",
+            Self::Go => "The scene carries on without you",
+            Self::Skip => "Time passes, to the next moment that matters",
+            Self::Twist => "Something unexpected happens",
+            Self::Arrive => "Someone new comes in",
+            Self::Ideas => "Three things you could do next",
+            Self::Roll => "Roll dice, e.g. /roll 2d6+3 pick the lock",
         }
     }
 
@@ -280,14 +310,21 @@ impl Chat {
             }
         }
 
+        // Steer: moving the story on without writing.
+        let tools_right = self.draw_steer(p, ui, (ooc_button.right() + 2.0, item_y));
+
         // Write for me: the AI writes the user's message, from their draft.
         let writing = self.impersonating();
         if writing || self.can_impersonate() {
-            let label = if writing { "Writing…" } else { "Write for me" };
+            let label = match self.asked_for_ideas() {
+                Some(true) => "Thinking…",
+                Some(false) => "Writing…",
+                None => "Write for me",
+            };
             let text = p.layout(label, theme::SMALL, None);
             let rect = Rect::new(send.x - 6.0 - text.width() - 42.0, item_y, text.width() + 42.0, 30.0);
             // Only where the toolbar has room for it.
-            if rect.x > ooc_button.right() + 8.0 {
+            if rect.x > tools_right + 8.0 {
                 let hovered = ui.hovered(rect);
                 let hover = ui.anim(id("impersonate"), hovered);
                 p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
@@ -332,7 +369,7 @@ impl Chat {
         }
 
         self.composer_layout = if preedit.is_none() { Some((layout, origin)) } else { None };
-        (card.y, card)
+        (self.draw_ideas(p, ui, card), card)
     }
 }
 
@@ -345,6 +382,8 @@ mod tests {
         assert_eq!(Command::matching("/").len(), Command::ALL.len());
         assert_eq!(Command::matching("/d"), [Command::Duplicate]);
         assert_eq!(Command::matching("/im"), [Command::Impersonate]);
+        assert_eq!(Command::matching("/t"), [Command::Twist]);
+        assert!(Command::matching("/roll d20").is_empty(), "a roll is sent, not run");
         assert_eq!(Command::matching("/cl"), [Command::Clear]);
         assert_eq!(Command::matching("/clear"), [Command::Clear]);
         assert!(Command::matching("/clearer").is_empty());

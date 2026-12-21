@@ -4,6 +4,9 @@
 //! it) and an instruction after the story state; it calls no tools. A draft
 //! in the composer is its starting point, and is replaced as the text comes
 //! in. The request is billed with the story's next reply, like memory reviews.
+//!
+//! Asking for ideas (`steer.rs`) is the same request with another question:
+//! its answer shows over the composer instead of in it.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -24,7 +27,14 @@ const IMPERSONATE: &str = "[OOC: Do not continue the story and call no tools. Wr
 /// Added when the user had started writing: `{draft}` is what they typed.
 const DRAFT: &str = "The user started writing it like this; keep what they meant and make it whole:\n\n{draft}";
 
-/// The AI writing the user's next message.
+/// Asks for three things the user's character could do next, instead of a
+/// reply. `{player}` is their character's name.
+const IDEAS: &str = "[OOC: Do not continue the story and call no tools. Suggest three different things {player} could say or do \
+    right now, each on a line of its own: one careful, one bold, one nobody would expect. Write each as {player} would, in first \
+    person, at most fifteen words, fitting this very moment. Actions go in *asterisks*, speech as plain text. Reply with the \
+    three lines and nothing else.]";
+
+/// The AI writing the user's next message, or ideas for it.
 pub(super) struct Impersonation {
     /// The conversation it is for.
     pub conversation: u64,
@@ -38,6 +48,8 @@ pub(super) struct Impersonation {
     pub player: String,
     /// Text arrived: the draft it replaces is gone.
     pub writing: bool,
+    /// The answer so far, when ideas were asked for; `None` for a message.
+    pub ideas: Option<String>,
     /// What the server billed, if it failed.
     pub charged: Usage,
 }
@@ -56,9 +68,27 @@ impl Chat {
         self.impersonation.as_ref().is_some_and(|i| i.conversation == self.current)
     }
 
+    /// Whether what the AI is writing beside the open story is ideas
+    /// (`true`) or the user's next message; `None` when it writes neither.
+    pub(super) fn asked_for_ideas(&self) -> Option<bool> {
+        self.impersonation.as_ref().filter(|i| i.conversation == self.current).map(|i| i.ideas.is_some())
+    }
+
     /// Has the AI write the user's next message into the composer, from
     /// what is typed there (if anything); stops it when it is already writing.
     pub(super) fn impersonate(&mut self, actions: &mut Vec<Action>) {
+        self.write_aside(false, actions);
+    }
+
+    /// Asks the AI for things the user could do next, shown over the
+    /// composer once they are all there.
+    pub(super) fn ask_ideas(&mut self, actions: &mut Vec<Action>) {
+        self.ideas = None;
+        self.write_aside(true, actions);
+    }
+
+    /// Starts the request for the user's next message, or for `ideas`.
+    fn write_aside(&mut self, ideas: bool, actions: &mut Vec<Action>) {
         if self.impersonating() {
             self.stop_impersonating();
             return;
@@ -73,8 +103,8 @@ impl Chat {
         let (model, reasoning) = self.request_model(current);
         let Some(conversation) = self.open_conversation() else { return };
         let Some(player) = conversation.player.as_ref().map(|p| p.name.clone()) else { return };
-        let mut ask = IMPERSONATE.replace("{player}", &player);
-        if !draft.is_empty() {
+        let mut ask = if ideas { IDEAS } else { IMPERSONATE }.replace("{player}", &player);
+        if !draft.is_empty() && !ideas {
             let _ = write!(ask, "\n\n{}", DRAFT.replace("{draft}", &draft));
         }
         let story = conversation.is_story();
@@ -92,6 +122,7 @@ impl Chat {
             tools: story,
             tool_choice: story.then_some(ToolChoice::None),
             temperature: None,
+            takes_min_p: false,
             cancel: Arc::clone(&cancel),
         };
         self.impersonation = Some(Impersonation {
@@ -101,6 +132,7 @@ impl Chat {
             model,
             player,
             writing: false,
+            ideas: ideas.then(String::new),
             charged: Usage::default(),
         });
         actions.push(Action::Send(job));
@@ -123,6 +155,10 @@ impl Chat {
     pub(super) fn impersonated(&mut self, event: StreamEvent) {
         let Some(impersonation) = &mut self.impersonation else { return };
         match event {
+            StreamEvent::Text(delta) if impersonation.ideas.is_some() => {
+                impersonation.writing |= !delta.trim().is_empty();
+                impersonation.ideas.get_or_insert_default().push_str(&delta);
+            }
             StreamEvent::Text(delta) => {
                 let delta = if impersonation.writing { delta.as_str() } else { delta.trim_start() };
                 if delta.is_empty() {
@@ -154,7 +190,18 @@ impl Chat {
             if e.is_unauthorized() {
                 return true;
             }
-            self.notify(format!("Could not write your message: {e}"), false);
+            let what = if impersonation.ideas.is_some() { "come up with ideas" } else { "write your message" };
+            self.notify(format!("Could not {what}: {e}"), false);
+            return false;
+        }
+        if let Some(answer) = impersonation.ideas {
+            let lines = super::steer::read_ideas(&answer);
+            if lines.is_empty() {
+                self.notify("The model had no ideas. Try again, or pick another model.".to_owned(), false);
+            } else if let Some(conversation) = self.find(impersonation.conversation) {
+                let entries = conversation.entries.len();
+                self.ideas = Some(super::steer::Ideas { conversation: impersonation.conversation, entries, lines });
+            }
             return false;
         }
         if !impersonation.writing {

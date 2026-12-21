@@ -362,6 +362,15 @@ pub fn to_hex(rgb: [f32; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(rgb[0]), byte(rgb[1]), byte(rgb[2]))
 }
 
+/// The colour of part `index` of a chart: hues far enough apart to tell
+/// neighbours from one another, as light as names are in `palette`.
+#[must_use]
+pub fn part_color(palette: &Palette, index: usize) -> Color {
+    const HUES: [f32; 8] = [265.0, 75.0, 165.0, 330.0, 220.0, 25.0, 120.0, 300.0];
+    let (lightness, chroma) = if palette.is_light() { (0.58, 0.13) } else { (0.76, 0.11) };
+    oklch(lightness, chroma, HUES[index % HUES.len()])
+}
+
 /// OKLCH (lightness 0–1, chroma, hue in degrees) of an sRGB colour.
 fn to_oklch(rgb: [f32; 3]) -> (f32, f32, f32) {
     let linear = rgb.map(|c| if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });

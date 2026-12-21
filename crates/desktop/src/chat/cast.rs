@@ -7,7 +7,8 @@
 //! header's Cast button shows and hides it), holds everything the story is
 //! made of: the world's banner, the scene (set by the model, or by clicking
 //! it), the buttons opening the memories and the direction, who the user
-//! plays, and the cast, in the scene and elsewhere. Clicking a member moves
+//! plays, and the cast, in the scene and elsewhere, those in the scene with
+//! what is on their minds ([`CastMember::mind`]). Clicking a member moves
 //! them into the scene or out of it; their ⋯ menu edits them, stores them
 //! in Characters or deletes them (see `dialog.rs`). Its footer opens the
 //! picker that adds characters from the library, or creates or generates
@@ -20,9 +21,9 @@
 use openrp_core::{CastMember, Mode, Player, Role, StoredMessage, macros};
 use winit::window::CursorIcon;
 
-use super::{Chat, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
+use super::{Chat, Conversation, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
-use crate::library::{Kind, Record, first_line, portrait, shade};
+use crate::library::{Kind, Record, portrait, shade, summary};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::{FontId, Style};
 use crate::theme;
@@ -42,6 +43,10 @@ const FOOTER_H: f32 = 64.0;
 const BANNER_H: f32 = 132.0;
 /// How far text sits inside the panel's boxes: a row's portrait inset.
 const TEXT_INSET: f32 = 8.0;
+/// What is on a member's mind, under their row: the story's own voice.
+const MIND: Style = Style { font: FontId::SERIF_ITALIC, size: 13.0, line_height: 1.42 };
+/// Most lines of it shown.
+const MIND_LINES: usize = 4;
 /// Most lines of the scene the panel shows.
 const SCENE_LINES: f32 = 5.0;
 
@@ -113,6 +118,22 @@ impl Chat {
         }
     }
 
+    /// A starter picked on Home was made: it joins the library, and the
+    /// chat with them, or a story in the world with its cast, begins.
+    pub fn starter_made(&mut self, made: crate::starters::Made, actions: &mut Vec<Action>) {
+        use crate::starters::Pick;
+        self.library.add_starter(made.characters, made.world, actions);
+        match made.pick {
+            Pick::Person(person) => self.chat_with(&person.id(), false, actions),
+            Pick::Place(place) => {
+                self.play(place.id());
+                let members: Vec<CastMember> =
+                    place.cast().filter_map(|p| self.library.get(Kind::Character, &p.id()).map(cast_member)).collect();
+                self.change_cast(actions, |cast| cast.extend(members));
+            }
+        }
+    }
+
     /// Opens the story with a greeting, if nobody has written in it yet:
     /// the first message of the first member in the scene whose library
     /// character has one, as their bubble (their other greetings are kept
@@ -170,23 +191,10 @@ impl Chat {
         if !conversation.roleplay() {
             return None;
         }
-        let world = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w));
-        let world_lore = world.map_or(&[][..], |w| w.lore.as_slice());
-        let user = conversation.player.as_ref().map_or("the user", |p| p.name.as_str());
-        let partner = conversation.chat_partner();
-        // Only a story with lore reads its latest turns for it.
-        let lore = if world_lore.is_empty() && conversation.cast.iter().all(|m| m.lore.is_empty()) {
-            Vec::new()
-        } else {
-            let from = super::stream::lore_start(&conversation.entries);
-            let recent: Vec<StoredMessage> = conversation.entries[from..].iter().map(|e| e.message.clone()).collect();
-            let said = tools::transcript(&recent, user, partner.map(|m| m.name.as_str()), usize::MAX);
-            let text = format!("{}\n{said}", conversation.scene);
-            super::stream::lore_in_play(world_lore, &conversation.cast, &text, user)
-        };
-        if let Some(partner) = partner {
+        let past = self.past(conversation);
+        if let Some(partner) = conversation.chat_partner() {
             let direction = (conversation.direction, conversation.note.as_str());
-            return Some(super::stream::chat_state(&partner.name, &lore, &conversation.memories, direction));
+            return Some(super::stream::chat_state(&partner.name, &past, direction));
         }
         // Whom the user's latest message names who is not cast yet.
         let said = conversation.entries.iter().rev().find(|e| e.message.role == Role::User && !e.message.failed);
@@ -196,11 +204,36 @@ impl Chat {
         Some(super::stream::story_state(
             (conversation.player.as_ref().map(|p| p.name.as_str()), &newcomers),
             (&conversation.cast, &super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast)),
-            &lore,
-            &conversation.memories,
+            &past,
             &conversation.scene,
             (conversation.direction, &conversation.note),
         ))
+    }
+
+    /// What `conversation`'s next request brings back from outside the
+    /// turns the model reads word for word, for what its latest turns are
+    /// about: lore, memories, moments a summary replaced, and the phrases
+    /// its replies wore out.
+    pub(super) fn past(&self, conversation: &Conversation) -> super::stream::Past {
+        let world = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w));
+        let world_lore = world.map_or(&[][..], |w| w.lore.as_slice());
+        let user = conversation.player.as_ref().map_or("the user", |p| p.name.as_str());
+        let partner = conversation.chat_partner();
+        let partner_name = partner.map(|m| m.name.as_str());
+        // What the latest turns are about calls back the rest.
+        let from = super::stream::lore_start(&conversation.entries);
+        let recent: Vec<StoredMessage> = conversation.entries[from..].iter().map(|e| e.message.clone()).collect();
+        let said = tools::transcript(&recent, user, partner_name, usize::MAX);
+        let text = format!("{}\n{said}", conversation.scene);
+        super::stream::Past {
+            lore: super::stream::lore_in_play(world_lore, &conversation.cast, &text, user),
+            memories: super::recall::relevant(&conversation.memories, &text),
+            recalled: super::recall::recalled(
+                &super::stream::summarised(&conversation.entries, user, partner_name),
+                &said,
+            ),
+            worn: super::echo::worn(&super::stream::latest_replies(&conversation.entries, partner_name)),
+        }
     }
 
     /// Library characters that can still join the open story, favourites
@@ -489,6 +522,26 @@ impl Chat {
                 let member = &cast[index];
                 let row = Rect::new(x, y, content_w, MEMBER_H);
                 y += MEMBER_H + 2.0;
+                // What is on the mind of someone in the scene, under them.
+                if here && !member.mind.is_empty() {
+                    let left = row.x + 8.0 + FACE + 12.0;
+                    let wrap = row.right() - 10.0 - left;
+                    let mut mind = p.layout(&member.mind, MIND, Some(wrap));
+                    mind.clamp(p.fonts, MIND_LINES, wrap);
+                    let shown = mind.height();
+                    let ink = theme::character_color(&t, &member.name, &member.color);
+                    if y < body.bottom() && y + shown > body.y {
+                        let saved = p.push_clip(Rect::new(left, y, row.right() - left, shown));
+                        p.text(&mind, left, y, mix(t.text_faint, ink, 0.3));
+                        p.set_clip(saved);
+                        p.rect(
+                            Rect::new(row.x + 8.0 + FACE * 0.5 - 1.0, y + 2.0, 2.0, shown - 4.0),
+                            fade(ink, 0.35),
+                            1.0,
+                        );
+                    }
+                    y += shown + 8.0;
+                }
                 if row.bottom() < body.y || row.y > body.bottom() {
                     continue;
                 }
@@ -500,9 +553,10 @@ impl Chat {
                 let dots = Rect::new(row.right() - 34.0, row.y + (MEMBER_H - 26.0) * 0.5, 26.0, 26.0);
                 let controls = hovered || menu_open;
                 let text_right = if controls { dots.x - 6.0 } else { row.right() - 8.0 };
-                let summary = first_line(&member.description).unwrap_or("No description yet");
+                let about = summary(&member.name, &member.description);
+                let about = about.as_deref().unwrap_or("No description yet");
                 let path = self.library.portrait_path(&member.portrait);
-                person(p, row, (&member.name, &member.color, path.as_deref(), summary), (here, text_right));
+                person(p, row, (&member.name, &member.color, path.as_deref(), about), (here, text_right));
                 if controls {
                     let on_dots = ui.hovered(dots);
                     p.rect(dots, fade(t.active, if on_dots || menu_open { 1.0 } else { 0.0 }), theme::RADIUS_SM);
@@ -951,7 +1005,7 @@ mod tests {
         chat.go_home();
         chat.chat_with("m", false, &mut actions);
         assert_eq!(chat.current().id, first, "the latest chat with her");
-        let direction = Direction { creativity: Creativity::Wild, length: Length::Short };
+        let direction = Direction { creativity: Creativity::Wild, length: Length::Short, ..Direction::default() };
         (chat.current().note, chat.current().direction) = ("Be brief.".into(), direction);
         chat.chat_with("m", true, &mut actions);
         assert_ne!(chat.current().id, first);

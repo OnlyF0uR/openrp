@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use openrp_core::{
-    CastMember, Completion, Creativity, Direction, Error, InputItem, Length, LoreEntry, Model, Player, Role,
+    CastMember, Completion, Creativity, Direction, Error, InputItem, Length, LoreEntry, Model, Pace, Player, Role,
     StoredMessage, StoryChange, StreamEvent, ToolCall, ToolChoice, ToolResult, Usage, macros, new_id, unix_now,
 };
 
@@ -125,6 +125,8 @@ const ROLEPLAY: &str = "You play every character in an interactive roleplay stor
     State:\n\
     - Set speak's scene when it is unset or changes (a new place, time passes, the mood or weather turns); otherwise leave it \
     empty. Cast members who stay behind or walk off go in leave; one who dies, or leaves the story for good, goes in gone.\n\
+    - When a turn changes what a character feels or wants, note it in speak's minds: the story state brings it back, so \
+    moods, grudges and plans last beyond the reply that started them.\n\
     - When something happens that must not be forgotten (a promise, a secret revealed, a decision, an injury, a changed \
     relationship), call remember in the same reply.";
 /// How the model plays a chat's one character. Plain and short on purpose:
@@ -186,6 +188,15 @@ const NEWCOMERS: &str = "The user's latest message names {names}, not in the cas
     member under another name is that member: never add anyone twice. Ignore names of places and things.";
 /// Opens the memories section of the story state.
 const MEMORIES: &str = "Facts from earlier in the story. When a later turn contradicts one, the turn wins.";
+/// Opens the turns a summary replaced that the latest ones call back.
+const RECALLED: &str = "Earlier moments the latest turns call back, word for word. They already happened: stay true to them, never \
+    replay them.";
+/// Opens what the characters in the scene privately feel and want.
+const MINDS: &str = "What they privately feel and want now. Let it steer what they do and hold back; no one else knows it, and it \
+    is never said outright.";
+/// Opens the phrases the latest replies wore out.
+const WORN: &str = "Phrases your latest replies used too often. Use none of them, nor a variant; find something this moment alone \
+    would have:";
 /// Opens the direction section of the story state.
 const DIRECTION: &str = "The user's direction for the whole story. Follow it in every reply.";
 /// Introduces an out-of-character instruction sent with a user message.
@@ -223,6 +234,21 @@ fn creativity_text(creativity: Creativity) -> Option<&'static str> {
         Creativity::Wild => Some(
             "Go wild: bold, surprising turns, striking imagery, and characters who act on impulse and say what others \
              would not. Never safe or predictable, but always true to who they are.",
+        ),
+    }
+}
+
+/// What the story's pace asks of every reply; `None` at the default.
+fn pace_text(pace: Pace) -> Option<&'static str> {
+    match pace {
+        Pace::Slow => Some(
+            "Take it slowly: stay in this moment and let tension and closeness build over many replies. Small steps, no \
+             sudden events, no jumps in time, and nothing resolved early. The user moves things on.",
+        ),
+        Pace::Natural => None,
+        Pace::Eventful => Some(
+            "Keep things happening: every reply brings a complication, a discovery, a danger or a choice, and what it sets \
+             off lands soon after.",
         ),
     }
 }
@@ -386,6 +412,47 @@ pub(super) fn lore_in_play(lore: &[LoreEntry], cast: &[CastMember], text: &str, 
     found
 }
 
+/// The turns the model no longer reads word for word, those the latest
+/// summary replaced, each as a plain transcript of who said what (`player`
+/// for the user, `partner` for a chat's character).
+// ponytail: read again for every request, some milliseconds per thousand
+// turns; keep them on the conversation if stories grow that long.
+pub(super) fn summarised(entries: &[Entry], player: &str, partner: Option<&str>) -> Vec<String> {
+    let Some(summary) = entries.iter().rposition(|e| is_summary(&e.message)) else { return Vec::new() };
+    let gone = &entries[..summary - entries[summary].message.kept.min(summary)];
+    let mut turns = Vec::new();
+    let mut turn: Vec<StoredMessage> = Vec::new();
+    for entry in gone {
+        if entry.message.is_prompt() && !turn.is_empty() {
+            turns.push(tools::transcript(&turn, player, partner, usize::MAX));
+            turn.clear();
+        }
+        // Without what a transcript does not read.
+        let mut message = StoredMessage::new(entry.message.role, entry.message.content.clone());
+        (message.failed, message.compaction) = (entry.message.failed, entry.message.compaction);
+        message.tool_calls.clone_from(&entry.message.tool_calls);
+        turn.push(message);
+    }
+    if !turn.is_empty() {
+        turns.push(tools::transcript(&turn, player, partner, usize::MAX));
+    }
+    turns.retain(|t| !t.is_empty());
+    turns
+}
+
+/// What each of the latest replies said, for the phrases they share.
+pub(super) fn latest_replies(entries: &[Entry], partner: Option<&str>) -> Vec<String> {
+    let replies = entries.iter().rev().filter(|e| e.message.is_reply()).take(super::echo::REPLIES);
+    replies
+        .map(|e| {
+            let said = tools::transcript(std::slice::from_ref(&e.message), "", partner, usize::MAX);
+            // Without the names each line opens with, which are not style.
+            let lines = said.lines().map(|l| l.split_once(": ").map_or(l, |(_, said)| said));
+            lines.collect::<Vec<_>>().join("\n")
+        })
+        .collect()
+}
+
 /// Where the turns searched for lore start: [`LORE_TURNS`] prompts back.
 pub(super) fn lore_start(entries: &[Entry]) -> usize {
     let mut prompts = entries.iter().enumerate().rev().filter(|(_, e)| e.message.is_prompt());
@@ -394,15 +461,15 @@ pub(super) fn lore_start(entries: &[Entry]) -> usize {
 
 /// What a story is like right now, sent after the latest message: the
 /// `scene`, who of the `cast` is in it and who is elsewhere, how the cast
-/// differs from the prompt's (`since`), the `lore` the
-/// latest turns call for, the `memories`, and the user's `direction` and
-/// `note`, which weigh most there, near the end; then, last, one line on
-/// what to do now that leaves the `player` (their name) to the user.
+/// differs from the prompt's (`since`), what those present have on their
+/// minds, what the story brings back from its `past`, and the user's
+/// `direction` and `note`, which weigh most there, near the end; then,
+/// last, one line on what to do now that leaves the `player` (their name)
+/// to the user.
 pub(super) fn story_state(
     (player, newcomers): (Option<&str>, &[String]),
     (cast, since): (&[CastMember], &CastSince<'_>),
-    lore: &[String],
-    memories: &[String],
+    past: &Past,
     scene: &str,
     (direction, note): (Direction, &str),
 ) -> String {
@@ -443,16 +510,50 @@ pub(super) fn story_state(
             }
         }
     }
-    if !lore.is_empty() {
-        let _ = write!(state, "\n\n# Lore\n\n{LORE}\n\n{}", lore.join("\n\n"));
+    let minds: Vec<String> =
+        cast.iter().filter(|m| m.present && !m.mind.is_empty()).map(|m| format!("- {}: {}", m.name, m.mind)).collect();
+    if !minds.is_empty() {
+        let _ = write!(state, "\n\n# On their minds\n\n{MINDS}\n\n{}", minds.join("\n"));
     }
-    state.push_str(&memories_section(memories));
+    state.push_str(&past.sections("Lore"));
     state.push_str(&direction_section((direction, note), false));
     if !newcomers.is_empty() {
         let _ = write!(state, "\n\n# Someone new\n\n{}", NEWCOMERS.replace("{names}", &newcomers.join(", ")));
     }
     let _ = write!(state, "\n\n{}", STORY_TURN.replace("{user}", player.unwrap_or("the user's character")));
     state
+}
+
+/// What a request brings back from outside the turns the model reads.
+#[derive(Debug, Default)]
+pub(super) struct Past {
+    /// Lore the latest turns call for.
+    pub lore: Vec<String>,
+    /// Memories, all or those that matter now (see [`recall`](super::recall)).
+    pub memories: Vec<String>,
+    /// Turns a summary replaced that the latest ones call back.
+    pub recalled: Vec<String>,
+    /// Phrases the latest replies wore out (see [`echo`](super::echo)).
+    pub worn: Vec<String>,
+}
+
+impl Past {
+    /// All of it as sections of the notes, the lore under `lore_title`.
+    fn sections(&self, lore_title: &str) -> String {
+        let mut out = String::new();
+        if !self.lore.is_empty() {
+            let _ = write!(out, "\n\n# {lore_title}\n\n{LORE}\n\n{}", self.lore.join("\n\n"));
+        }
+        out.push_str(&memories_section(&self.memories));
+        if !self.recalled.is_empty() {
+            let _ = write!(out, "\n\n# Recalled\n\n{RECALLED}\n\n{}", self.recalled.join("\n\n---\n\n"));
+        }
+        if !self.worn.is_empty() {
+            let worn: Vec<String> = self.worn.iter().map(|phrase| format!("“{phrase}”")).collect();
+            let _ = write!(out, "\n\n# Worn out\n\n{WORN} {}.", worn.join(", "));
+        }
+        out
+    }
 }
 
 /// The memories as a section of what the model reads last; empty without any.
@@ -464,14 +565,15 @@ fn memories_section(memories: &[String]) -> String {
 }
 
 /// The user's direction as a section of what the model reads last
-/// (creativity, length, then their note); empty when it says nothing.
+/// (creativity, pace, length, then their note); empty when it says nothing.
 fn direction_section((direction, note): (Direction, &str), chat: bool) -> String {
     let note = note.trim();
-    let lines: Vec<&str> = [creativity_text(direction.creativity), length_text(direction.length, chat)]
-        .into_iter()
-        .flatten()
-        .chain((!note.is_empty()).then_some(note))
-        .collect();
+    let lines: Vec<&str> =
+        [creativity_text(direction.creativity), pace_text(direction.pace), length_text(direction.length, chat)]
+            .into_iter()
+            .flatten()
+            .chain((!note.is_empty()).then_some(note))
+            .collect();
     if lines.is_empty() { String::new() } else { format!("\n\n# Direction\n\n{DIRECTION}\n\n{}", lines.join("\n\n")) }
 }
 
@@ -506,20 +608,11 @@ pub(super) fn chat_prompt(partner: &CastMember, player: Option<&Player>, world: 
     prompt.trim_end().to_owned()
 }
 
-/// What a chat with `partner` sends after the latest message: the `lore`
-/// the latest turns call for, the `memories`, the user's `direction` and
-/// note, then what to do now, last, so even small models keep to it.
-pub(super) fn chat_state(
-    partner: &str,
-    lore: &[String],
-    memories: &[String],
-    (direction, note): (Direction, &str),
-) -> String {
-    let mut notes = String::new();
-    if !lore.is_empty() {
-        let _ = write!(notes, "\n\n# Background\n\n{LORE}\n\n{}", lore.join("\n\n"));
-    }
-    notes.push_str(&memories_section(memories));
+/// What a chat with `partner` sends after the latest message: what it
+/// brings back from its `past`, the user's `direction` and note, then what
+/// to do now, last, so even small models keep to it.
+pub(super) fn chat_state(partner: &str, past: &Past, (direction, note): (Direction, &str)) -> String {
+    let mut notes = past.sections("Background");
     notes.push_str(&direction_section((direction, note), true));
     let turn = CHAT_TURN.replace("{char}", partner);
     if notes.is_empty() { turn } else { format!("{CHAT_STATE}{notes}\n\n{turn}") }
@@ -644,6 +737,8 @@ pub struct SendJob {
     pub tool_choice: Option<ToolChoice<'static>>,
     /// Sampling temperature, or `None` for the model's own.
     pub temperature: Option<f32>,
+    /// The model's server lists `min_p` among what the model takes.
+    pub takes_min_p: bool,
     /// Raised to abort the stream.
     pub cancel: Arc<AtomicBool>,
 }
@@ -878,10 +973,15 @@ impl Chat {
         self.models.iter().find(|m| m.id == model).map_or(0, |m| m.context_window)
     }
 
+    /// Tokens at which story `id` is summarised (see [`compact_limit`]).
+    pub(super) fn summary_limit(&self, id: u64) -> u64 {
+        compact_limit(self.context_window(id), self.memory_span)
+    }
+
     /// Sends conversation `id`'s next request: a reply, or first a summary
     /// when the conversation outgrew its context budget.
     pub(super) fn request_reply(&mut self, id: u64, actions: &mut Vec<Action>) {
-        let limit = compact_limit(self.context_window(id), self.memory_span);
+        let limit = self.summary_limit(id);
         let Some(conversation) = self.find(id) else {
             return;
         };
@@ -1011,10 +1111,11 @@ impl Chat {
             let (turn, more) = (CHAT_TURN.replace("{char}", &name.name), CHAT_CONTINUE.replace("{char}", &name.name));
             state = state.map(|s| format!("{}{more}", s.strip_suffix(&turn).unwrap_or(&s)));
         }
-        let budget = keep_budget(compact_limit(self.context_window(id), self.memory_span));
+        let budget = keep_budget(self.summary_limit(id));
         // The story's creativity, as a temperature the model takes; a summary keeps the model's own.
         let creativity = self.conversations.iter().find(|c| c.id == id).map(|c| c.direction.creativity);
         let takes = self.models.iter().find(|m| m.id == model).is_none_or(Model::takes_temperature);
+        let takes_min_p = self.models.iter().any(|m| m.id == model && m.takes_min_p());
         let temperature = creativity.filter(|_| !compaction && takes).and_then(temperature);
         let Some(conversation) = self.find(id) else {
             return;
@@ -1093,6 +1194,7 @@ impl Chat {
                 Some(ToolChoice::Required)
             },
             temperature,
+            takes_min_p,
             cancel,
         };
         if id == self.current {
@@ -1584,7 +1686,13 @@ mod tests {
             lore_in_play(&world_lore, std::slice::from_ref(&mira), "Gale: Two ALES at the lantern, please.", "Gale");
         assert_eq!(found, ["The Lantern is Gale's inn.", "Mira brews her own ale."]);
         assert!(lore_in_play(&world_lore, &[], "Nothing here.", "Gale").is_empty());
-        let state = story_state((None, &[]), (&[], &CastSince::default()), &found, &[], "", (Direction::default(), ""));
+        let state = story_state(
+            (None, &[]),
+            (&[], &CastSince::default()),
+            &Past { lore: found, ..Past::default() },
+            "",
+            (Direction::default(), ""),
+        );
         assert!(state.contains(&format!("# Lore\n\n{LORE}\n\nThe Lantern is Gale's inn.")));
 
         // A story opened by a greeting starts with the user, for providers that need it.
@@ -1623,8 +1731,7 @@ mod tests {
         let nobody = story_state(
             (None, &[]),
             (&[member("Peeta", false)], &CastSince::default()),
-            &[],
-            &[],
+            &Past::default(),
             "",
             (Direction::default(), ""),
         );
@@ -1632,12 +1739,11 @@ mod tests {
             nobody.starts_with(STATE) && nobody.contains(NOBODY_HERE) && nobody.contains(&format!("{ELSEWHERE} Peeta"))
         );
         assert!(nobody.contains("Not set yet"), "the model is asked to set the scene");
-        let memories = ["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
+        let memories = vec!["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
         let full = story_state(
             (Some("Gale"), &[]),
             (&[member("Katniss", true), member("Rue", true)], &CastSince::default()),
-            &[],
-            &memories,
+            &Past { memories, ..Past::default() },
             " The woods. ",
             (Direction::default(), " Keep it short. "),
         );
@@ -1654,22 +1760,23 @@ mod tests {
         let named = story_state(
             (Some("Gale"), &["Cato".to_owned()]),
             (&[], &CastSince::default()),
-            &[],
-            &[],
+            &Past::default(),
             "",
             (Direction::default(), ""),
         );
         let (new, last) = (named.find("# Someone new").expect("a section"), named.rfind(&turn).expect("the turn"));
         assert!(new < last && named.contains("names Cato, not in the cast"), "{named}");
         // Creativity and length come before the note; at their defaults they say nothing.
-        let wild = Direction { creativity: Creativity::Wild, length: Length::Short };
-        let directed = story_state((None, &[]), (&[], &CastSince::default()), &[], &[], "", (wild, "Slow burn."));
+        let wild = Direction { creativity: Creativity::Wild, length: Length::Short, pace: Pace::Slow };
+        let directed =
+            story_state((None, &[]), (&[], &CastSince::default()), &Past::default(), "", (wild, "Slow burn."));
         let direction = directed.split("# Direction").nth(1).expect("a direction section");
         let (bold, short, note) =
             (direction.find("Go wild"), direction.find("Keep replies short"), direction.find("Slow burn."));
+        assert!(bold < direction.find("Take it slowly") && direction.find("Take it slowly") < short);
         assert!(bold < short && short < note && bold.is_some(), "{direction}");
         assert!(
-            !story_state((None, &[]), (&[], &CastSince::default()), &[], &[], "", (Direction::default(), " "))
+            !story_state((None, &[]), (&[], &CastSince::default()), &Past::default(), "", (Direction::default(), " "))
                 .contains("# Direction")
         );
         assert_eq!((temperature(Creativity::Balanced), temperature(Creativity::Grounded)), (None, Some(0.6)));
@@ -1684,6 +1791,42 @@ mod tests {
         let mut items = vec![InputItem::text(Role::Assistant, "Hello.")];
         attach_state(&mut items, "STATE");
         assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn what_the_story_brings_back_reaches_the_model() {
+        let mind =
+            CastMember { name: "Mara".into(), mind: "Wants the key.".into(), present: true, ..CastMember::default() };
+        let away = CastMember { name: "Rue".into(), mind: "Asleep.".into(), ..CastMember::default() };
+        let past = Past {
+            recalled: vec!["Mara: Never lend it.".into(), "Gale: I swear.".into()],
+            worn: vec!["a slow smile spreads".into()],
+            ..Past::default()
+        };
+        let state =
+            story_state((None, &[]), (&[mind, away], &CastSince::default()), &past, "", (Direction::default(), ""));
+        assert!(state.contains(&format!("# On their minds\n\n{MINDS}\n\n- Mara: Wants the key.\n\n")), "{state}");
+        assert!(!state.contains("Asleep."), "only of those in the scene");
+        assert!(state.contains("# Recalled") && state.contains("Mara: Never lend it.\n\n---\n\nGale: I swear."));
+        assert!(state.contains("“a slow smile spreads”."));
+        assert!(chat_state("Mara", &past, (Direction::default(), "")).contains("# Worn out"));
+
+        // What a summary replaced, turn by turn; what it kept is still read.
+        let said = |role, text: &str| StoredMessage::new(role, text.into());
+        let mut summary = said(Role::Assistant, "They met.");
+        (summary.compaction, summary.kept) = (true, 2);
+        let messages = [
+            said(Role::User, "Hello. (be brief)"),
+            said(Role::Assistant, "Mara: The key is brass."),
+            said(Role::User, "And now?"),
+            said(Role::Assistant, "Now we wait."),
+            summary,
+            said(Role::User, "Fine."),
+        ];
+        let entries: Vec<Entry> = messages.into_iter().zip(1..).map(|(m, id)| Entry::new(id, m)).collect();
+        assert_eq!(summarised(&entries, "Gale", Some("Mara")), ["Gale: Hello.\n\nMara: The key is brass."]);
+        assert!(summarised(&entries[..4], "Gale", Some("Mara")).is_empty(), "nothing was replaced yet");
+        assert_eq!(latest_replies(&entries, Some("Mara")), ["Now we wait.", "The key is brass."]);
     }
 
     #[test]
@@ -1718,7 +1861,7 @@ mod tests {
         assert_eq!(story_prompt(world, None, &held), story_prompt(world, None, &held));
         assert!(!story_prompt(world, None, &held).contains("Rue"));
         // The state says what changed, after who is where.
-        let state = story_state((Some("Gale"), &[]), (&cast, &since), &[], &[], "", (Direction::default(), ""));
+        let state = story_state((Some("Gale"), &[]), (&cast, &since), &Past::default(), "", (Direction::default(), ""));
         let (gone, joined) = (state.find("# Gone").unwrap(), state.find("# Cast since").unwrap());
         assert!(state.find("# In the scene").unwrap() < gone && gone < joined, "{state}");
         assert!(state.contains(&format!("{GONE} Boggs")));

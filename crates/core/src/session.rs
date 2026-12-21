@@ -76,6 +76,24 @@ pub struct Direction {
     /// How long replies run.
     #[serde(skip_serializing_if = "is_default")]
     pub length: Length,
+    /// How soon things happen.
+    #[serde(skip_serializing_if = "is_default")]
+    pub pace: Pace,
+}
+
+/// How soon things happen in a story. A value from a newer version reads
+/// as the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    /// Stays in the moment; the user moves things on.
+    Slow,
+    /// Something happens in every reply.
+    Eventful,
+    /// As the scene asks. Last: what is not known reads as it.
+    #[default]
+    #[serde(other)]
+    Natural,
 }
 
 /// How freely a story is written. A value from a newer version reads as
@@ -252,6 +270,11 @@ pub struct CastMember {
     /// model when the story mentions it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lore: Vec<LoreEntry>,
+    /// What they privately feel and want now, as the model last noted it;
+    /// empty until it does. It rides on the story state, so a character
+    /// holds on to a grudge or a plan from one reply to the next.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mind: String,
     /// In the current scene; absent characters belong to the story but are
     /// elsewhere.
     pub present: bool,
@@ -473,6 +496,18 @@ pub struct StoryChange {
     /// Memories it added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memories: Vec<String>,
+    /// (id, before, after) of the members of whom only [`CastMember::mind`]
+    /// changed, which happens in most replies: their whole record twice in
+    /// each would swell the file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub minds: Vec<(String, String, String)>,
+}
+
+/// Whether `a` and `b` are the same but for what is on their mind.
+fn same_but_mind(a: &CastMember, b: &CastMember) -> bool {
+    let CastMember { id, name, aliases, description, portrait, color, examples, lore, mind: _, present } = a;
+    (id, name, aliases, description) == (&b.id, &b.name, &b.aliases, &b.description)
+        && (portrait, color, examples, lore, present) == (&b.portrait, &b.color, &b.examples, &b.lore, &b.present)
 }
 
 impl StoryChange {
@@ -489,7 +524,13 @@ impl StoryChange {
     ) -> Option<Self> {
         let changed = cast_after.iter().filter_map(|after| {
             let before = cast.iter().find(|m| m.id == after.id);
-            (before != Some(after)).then(|| (before.cloned(), after.clone()))
+            let changed = before.is_none_or(|before| !same_but_mind(before, after));
+            changed.then(|| (before.cloned(), after.clone()))
+        });
+        let minds = cast_after.iter().filter_map(|after| {
+            let before = cast.iter().find(|m| m.id == after.id)?;
+            (before.mind != after.mind && same_but_mind(before, after))
+                .then(|| (after.id.clone(), before.mind.clone(), after.mind.clone()))
         });
         let removed = cast.iter().enumerate().filter(|(_, m)| !cast_after.iter().any(|a| a.id == m.id));
         let change = Self {
@@ -497,6 +538,7 @@ impl StoryChange {
             removed: removed.map(|(index, member)| (index, member.clone())).collect(),
             scene: (scene != scene_after).then(|| (scene.to_owned(), scene_after.to_owned())),
             memories: remembered.to_vec(),
+            minds: minds.collect(),
         };
         (change != Self::default()).then_some(change)
     }
@@ -508,6 +550,11 @@ impl StoryChange {
         for memory in &self.memories {
             if let Some(index) = memories.iter().rposition(|m| m == memory) {
                 memories.remove(index);
+            }
+        }
+        for (id, before, after) in &self.minds {
+            if let Some(member) = cast.iter_mut().find(|m| m.id == *id && m.mind == *after) {
+                member.mind.clone_from(before);
             }
         }
         for (before, after) in self.cast.iter().rev() {
@@ -544,6 +591,11 @@ impl StoryChange {
                 }
                 None if !cast.iter().any(|m| m.id == after.id) => cast.push(after.clone()),
                 None => {}
+            }
+        }
+        for (id, before, after) in &self.minds {
+            if let Some(member) = cast.iter_mut().find(|m| m.id == *id && m.mind == *before) {
+                member.mind.clone_from(after);
             }
         }
         for (_, member) in &self.removed {
@@ -1164,6 +1216,22 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_mind_is_recorded_alone() {
+        let member = |id: &str, mind: &str| CastMember { id: id.into(), mind: mind.into(), ..CastMember::default() };
+        let cast = vec![member("a", "Calm."), member("b", "")];
+        let after = vec![member("a", "Furious."), CastMember { present: true, ..member("b", "Afraid.") }];
+        let change = StoryChange::between(&cast, "", &after, "", &[]).unwrap();
+        // Only a's mind changed, so only that is kept; b came in as well.
+        assert_eq!(change.minds, [("a".to_owned(), "Calm.".to_owned(), "Furious.".to_owned())]);
+        assert_eq!(change.cast.len(), 1);
+        let (mut now, mut scene, mut memories) = (after.clone(), String::new(), Vec::new());
+        change.undo(&mut now, &mut scene, &mut memories);
+        assert_eq!(now, cast);
+        change.redo(&mut now, &mut scene, &mut memories);
+        assert_eq!(now, after);
+    }
+
+    #[test]
     fn story_changes_undo_what_nobody_changed_since() {
         let member =
             |id: &str, present: bool| CastMember { id: id.into(), name: id.into(), present, ..CastMember::default() };
@@ -1264,11 +1332,11 @@ mod tests {
         let plain = serde_json::to_value(Session::default()).unwrap();
         assert!(plain.get("direction").is_none(), "the default is not written");
         let directed = Session {
-            direction: Direction { creativity: Creativity::Wild, length: Length::Medium },
+            direction: Direction { creativity: Creativity::Wild, length: Length::Medium, pace: Pace::Slow },
             ..Session::default()
         };
         let json = serde_json::to_value(&directed).unwrap();
-        assert_eq!(json["direction"], serde_json::json!({ "creativity": "wild" }));
+        assert_eq!(json["direction"], serde_json::json!({ "creativity": "wild", "pace": "slow" }));
         assert_eq!(serde_json::from_value::<Session>(json).unwrap().direction, directed.direction);
         // A value a newer version wrote reads as the default, not as an unreadable story.
         let newer: Session =

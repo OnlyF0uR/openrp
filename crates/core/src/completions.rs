@@ -23,7 +23,7 @@ pub(crate) fn stream(
     cancel: &AtomicBool,
     on_event: &mut dyn FnMut(StreamEvent),
 ) -> Result<bool> {
-    let response = client.post("/chat/completions", &body(request, client.google))?;
+    let response = client.post("/chat/completions", &body(request, (client.google, client.openrouter)))?;
     let mut chunks = Chunks::default();
     let done = read_events(response, cancel, on_event, |data, on_event| chunks.data(data, on_event))?;
     // Some servers close the stream after the last chunk without `[DONE]`.
@@ -45,8 +45,10 @@ const NO_SIGNATURE: &str = "skip_thought_signature_validator";
 /// The Chat Completions body for `request`: instructions become the system
 /// message, and a reply's calls join its assistant message, each with what
 /// the provider attached to it (`extra_content`). For `google`, a step's
-/// first call without it gets [`NO_SIGNATURE`].
-fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
+/// first call without it gets [`NO_SIGNATURE`]. On `openrouter`, Claude's
+/// prompt is marked for its cache (see [`cache`]) and an effort is asked for
+/// in `OpenRouter`'s own words, which every model that thinks understands.
+fn body(request: &ResponseRequest<'_>, (google, openrouter): (bool, bool)) -> Value {
     let mut messages: Vec<Value> =
         request.instructions.map(|text| json!({ "role": "system", "content": text })).into_iter().collect();
     for item in request.input {
@@ -77,6 +79,9 @@ fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
             }
         }
     }
+    if openrouter && request.model.contains("anthropic/") {
+        cache(&mut messages);
+    }
     let mut body = json!({ "model": request.model, "messages": messages, "stream": true, "stream_options": { "include_usage": true } });
     if !request.tools.is_empty() {
         let tools: Vec<Value> = request
@@ -94,12 +99,37 @@ fn body(request: &ResponseRequest<'_>, google: bool) -> Value {
         };
     }
     if let Some(effort) = request.reasoning {
-        body["reasoning_effort"] = effort.into();
+        if openrouter {
+            body["reasoning"] = json!({ "effort": effort });
+        } else {
+            body["reasoning_effort"] = effort.into();
+        }
     }
     if let Some(temperature) = request.temperature {
         body["temperature"] = temperature.into();
     }
+    if let Some(min_p) = request.min_p {
+        body["min_p"] = min_p.into();
+    }
     body
+}
+
+/// Marks what `messages` repeat from one request to the next, for a model
+/// that caches only what it is told to: the system prompt, for an hour (see
+/// `messages.rs`), and the conversation up to the user's message before the
+/// latest, which is never followed by anything that changes.
+fn cache(messages: &mut [Value]) {
+    let mark = |message: &mut Value, kept: Value| {
+        if let Some(text) = message["content"].as_str().filter(|text| !text.trim().is_empty()) {
+            message["content"] = json!([{ "type": "text", "text": text, "cache_control": kept }]);
+        }
+    };
+    if let Some(system) = messages.first_mut().filter(|m| m["role"] == "system") {
+        mark(system, json!({ "type": "ephemeral", "ttl": "1h" }));
+    }
+    if let Some(before) = messages.iter_mut().rev().filter(|m| m["role"] == "user").nth(1) {
+        mark(before, json!({ "type": "ephemeral" }));
+    }
 }
 
 /// What the chunks of one streamed reply added up to.
@@ -277,8 +307,9 @@ mod tests {
             tools: &tools,
             tool_choice: Some(ToolChoice::Function("speak")),
             temperature: Some(1.2),
+            min_p: Some(0.05),
         };
-        let body = body(&request, false);
+        let body = body(&request, (false, false));
         let messages = body["messages"].as_array().unwrap();
         assert!(messages[2]["tool_calls"][0].get("extra_content").is_none(), "nothing added for others");
         let roles: Vec<&str> = messages.iter().map(|m| m["role"].as_str().unwrap()).collect();
@@ -291,6 +322,38 @@ mod tests {
         assert_eq!(body["tool_choice"], json!({ "type": "function", "function": { "name": "speak" } }));
         assert_eq!(body["reasoning_effort"], "high");
         assert!((body["temperature"].as_f64().unwrap() - 1.2).abs() < 1e-6);
+        assert!((body["min_p"].as_f64().unwrap() - 0.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn claude_on_openrouter_caches_what_repeats() {
+        let input = [
+            InputItem::text(Role::User, "one"),
+            InputItem::text(Role::Assistant, "a"),
+            InputItem::text(Role::User, "two"),
+            InputItem::text(Role::Assistant, "b"),
+            InputItem::text(Role::User, "three, and the notes"),
+        ];
+        let request = ResponseRequest {
+            model: "anthropic/claude",
+            instructions: Some("rules"),
+            reasoning: Some("high"),
+            input: &input,
+            tools: &[],
+            tool_choice: None,
+            temperature: None,
+            min_p: None,
+        };
+        let sent = body(&request, (false, true));
+        assert_eq!(sent["messages"][0]["content"][0]["cache_control"]["ttl"], "1h");
+        assert_eq!(sent["messages"][3]["content"][0]["text"], "two");
+        assert_eq!(sent["messages"][3]["content"][0]["cache_control"], json!({ "type": "ephemeral" }));
+        assert_eq!(sent["messages"][5]["content"], "three, and the notes", "what changes is not cached");
+        assert_eq!((&sent["reasoning"]["effort"], sent.get("reasoning_effort")), (&json!("high"), None));
+        // Other models cache by themselves, and other providers know no breakpoints.
+        let other = body(&ResponseRequest { model: "google/gemini", ..request }, (false, true));
+        assert_eq!(other["messages"][0]["content"], "rules");
+        assert_eq!(body(&request, (false, false))["messages"][0]["content"], "rules");
     }
 
     #[test]
@@ -350,8 +413,9 @@ mod tests {
             tools: &[],
             tool_choice: None,
             temperature: None,
+            min_p: None,
         };
-        let sent = body(&request, true);
+        let sent = body(&request, (true, false));
         let sent = &sent["messages"][0]["tool_calls"];
         assert_eq!(sent[0]["extra_content"]["google"]["thought_signature"], "SIG", "sent back as received");
         assert!(sent[1].get("extra_content").is_none(), "a later call of the step: none, as Google sent it");
@@ -362,7 +426,7 @@ mod tests {
         };
         let input =
             [bare("a"), bare("b"), InputItem::ToolOutput { call_id: "a".into(), output: String::new() }, bare("c")];
-        let steps = body(&ResponseRequest { input: &input, ..request }, true);
+        let steps = body(&ResponseRequest { input: &input, ..request }, (true, false));
         let skips = |m: usize, c: usize| {
             steps["messages"][m]["tool_calls"][c]
                 .pointer("/extra_content/google/thought_signature")

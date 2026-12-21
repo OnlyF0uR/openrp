@@ -922,6 +922,7 @@ impl Chat {
             Some((TurnClick::More, ..)) => self.extend(actions),
             Some((TurnClick::Swipe(target), ..)) if greeting => self.swipe_greeting(target, actions),
             Some((TurnClick::Swipe(target), ..)) => self.swipe_to(target, actions),
+            Some((TurnClick::Branch, index)) => self.branch(index, actions),
             Some((TurnClick::Delete, index)) => self.delete_turn(index, actions),
             None => {}
         }
@@ -997,6 +998,8 @@ enum TurnClick {
     Regen,
     /// Have a chat's character carry on their last reply.
     More,
+    /// Copy the story up to here.
+    Branch,
     Delete,
     /// Show this reply (from 0) of the last prompt's.
     Swipe(usize),
@@ -1009,6 +1012,7 @@ fn turn_buttons(p: &mut Painter, ui: &mut Ui, right: f32, y: f32, buttons: &Turn
     let mut clicked = None;
     let row = [
         (true, TurnClick::Delete, icon::TRASH),
+        (true, TurnClick::Branch, icon::BRANCH),
         (buttons.regen, TurnClick::Regen, icon::REFRESH),
         (buttons.more, TurnClick::More, icon::FORWARD),
         (buttons.edit, TurnClick::Edit, icon::PEN),
