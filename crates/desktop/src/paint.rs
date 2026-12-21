@@ -172,20 +172,6 @@ impl<'a> Painter<'a> {
         lookup
     }
 
-    /// Draws the image at `path` as a soft wash over `rect` (its corners
-    /// rounded by `radius`): a thumbnail a few pixels across, stretched so
-    /// the GPU's filtering blurs it, faded to `alpha`. One quad, so a
-    /// backdrop costs nothing per frame.
-    pub fn backdrop(&mut self, path: &str, rect: Rect, radius: f32, alpha: f32) {
-        const SIDE: f32 = 24.0;
-        let (w, h) = if rect.w >= rect.h {
-            (SIDE, (SIDE * rect.h / rect.w).max(2.0))
-        } else {
-            ((SIDE * rect.w / rect.h).max(2.0), SIDE)
-        };
-        self.stretched(path, rect, radius, alpha, (w.round() as u32, h.round() as u32));
-    }
-
     /// Draws the image at `path` over `rect` from a thumbnail of exactly
     /// `(w, h)` pixels, whatever size `rect` is: a large picture behind a
     /// page keeps one thumbnail while the window is resized. `rect` should

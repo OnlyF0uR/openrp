@@ -427,8 +427,11 @@ struct Conversation {
     mode: Mode,
     /// Who a chat is with, from the index, until its cast is read.
     partner: Option<Partner>,
-    /// A chat's latest words, from the index, until its messages are read.
+    /// A chat's latest words, or a story's scene, from the index, until its
+    /// messages are read.
     preview: String,
+    /// Who is in a story's scene, from the index, until its cast is read.
+    faces: Vec<Partner>,
     /// Id of the world the story is played in; `None` until Play (or for a
     /// chat, or a plain chat from before worlds).
     world: Option<String>,
@@ -492,6 +495,7 @@ impl Conversation {
             mode: Mode::Story,
             partner: None,
             preview: String::new(),
+            faces: Vec::new(),
             world: None,
             cast: Vec::new(),
             prompt_cast: None,
@@ -527,6 +531,7 @@ impl Conversation {
             mode: summary.mode,
             partner: summary.partner,
             preview: summary.preview,
+            faces: summary.faces,
             world: summary.world,
             load: Load::Summary,
             indexed_cost: summary.cost,
@@ -639,12 +644,7 @@ impl Conversation {
     /// read, from the index before.
     fn face(&self) -> Option<Partner> {
         match self.chat_partner() {
-            Some(m) => Some(Partner {
-                id: m.id.clone(),
-                name: m.name.clone(),
-                portrait: m.portrait.clone(),
-                color: m.color.clone(),
-            }),
+            Some(m) => Some(m.face()),
             None if self.is_chat() => self.partner.clone(),
             None => None,
         }
@@ -793,6 +793,8 @@ pub struct Chat {
     /// How far the cast panel is scrolled, and how tall its content was.
     cast_scroll: f32,
     cast_content_h: f32,
+    /// How far Home is scrolled, in a window too low for all of it.
+    home_scroll: crate::ui::Scroll,
     /// The pages shown before this one, to go back to, and after.
     history: History,
 }
@@ -856,6 +858,7 @@ impl Chat {
             cast_open: None,
             cast_scroll: 0.0,
             cast_content_h: 0.0,
+            home_scroll: crate::ui::Scroll::default(),
         };
         for summary in sessions {
             let id = chat.next_id();
@@ -2040,8 +2043,8 @@ impl Chat {
     }
 
     /// Draws what lies behind the open conversation, on the canvas `main`:
-    /// the picture of its world across the top (or the colours of a chat
-    /// partner's), sinking into the page, and the weather of its scene.
+    /// the picture of its world across the top (or a landscape in a chat
+    /// partner's colour), sinking into the page, and the weather of its scene.
     fn draw_atmosphere(&self, p: &mut Painter, main: Rect) {
         // Thumbnail of the picture, and its proportions.
         const PICTURE: (u32, u32) = (1024, 432);
@@ -2055,21 +2058,22 @@ impl Chat {
         let page = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, main.h - 2.0);
         let tall = page.w * PICTURE.1 as f32 / PICTURE.0 as f32;
         let saved = p.push_clip(page);
-        if let Some(partner) = conversation.face() {
-            if let Some(path) = self.library.portrait_path(&partner.portrait).filter(|_| !t.is_light()) {
-                let wash = Rect::new(page.x, page.y, page.w, (page.h * 0.62).min(560.0));
-                p.backdrop(&path, wash, radius, 0.62);
-                p.gradient(wash, fade(t.bg, 0.45), t.bg, radius);
-            }
-        } else if let Some(world) = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w))
-            && !conversation.entries.is_empty()
-        {
+        let world = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w));
+        let picture = match (conversation.face(), world) {
+            (Some(partner), _) => Some(self.library.chat_picture(&partner, &t)),
+            (None, Some(world)) if !conversation.entries.is_empty() => Some(self.library.world_picture(world)),
+            _ => None,
+        };
+        if let Some(path) = picture {
             let sky = Rect::new(page.x, page.y, page.w, tall);
-            let path = self.library.world_picture(world);
-            p.stretched(&path, sky, radius, if t.is_light() { 0.42 } else { 0.62 }, PICTURE);
+            // Short of its rounded lower corners, where it has faded anyway.
+            let inner = p.push_clip(Rect::new(sky.x, sky.y, sky.w, sky.h - radius));
+            let (seen, veil) = if t.is_light() { (0.4, 0.24) } else { (0.66, 0.12) };
+            p.stretched(&path, sky, radius, seen, PICTURE);
             // Darker (or paler) behind the header's text, gone by the foot.
             p.gradient(Rect::new(sky.x, sky.y, sky.w, 96.0), fade(t.bg, 0.5), fade(t.bg, 0.0), radius);
-            p.gradient(sky, fade(t.bg, 0.12), t.bg, radius);
+            p.gradient(sky, fade(t.bg, veil), t.bg, radius);
+            p.set_clip(inner);
         }
         let weather = Weather::of(&conversation.scene).or_else(|| {
             // A chat has no scene of its own: its latest words set it.

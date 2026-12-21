@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::clipboard::Clipboard;
-use openrp_core::{Character, LoreEntry, Persona, Portraits, World, new_id, unix_now};
+use openrp_core::{Character, LoreEntry, Partner, Persona, Portraits, World, new_id, unix_now};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -855,6 +855,15 @@ impl LibraryView {
             .clone()
     }
 
+    /// The landscape behind a chat with `partner`, lit in their colour: the
+    /// kind of place their description speaks of.
+    #[must_use]
+    pub fn chat_picture(&self, partner: &Partner, palette: &theme::Palette) -> String {
+        let ink = theme::character_color(palette, &partner.name, &partner.color);
+        let about = self.get(Kind::Character, &partner.id).map_or("", |c| c.description.as_str());
+        crate::scenery::tinted(&partner.name, about, [ink[0], ink[1], ink[2]])
+    }
+
     /// The picture of `record` for its tile or card: a world always has
     /// one, a person only their own.
     #[must_use]
@@ -1451,9 +1460,7 @@ impl LibraryView {
 
             // The band: name, then the comment that tells it apart, or its description.
             let band = Rect::new(card.x, card.bottom() - CARD_BAND, card.w, CARD_BAND);
-            let inner = p.push_clip(band);
-            p.rect(Rect::new(band.x, band.y - radius, band.w, band.h + radius), t.scrim, radius);
-            p.set_clip(inner);
+            shade(p, card, CARD_BAND + 46.0, radius);
             let text_w = card.w - 24.0;
             let mut name = p.layout(&record.name, theme::LABEL, None);
             name.truncate(p.fonts, text_w);
@@ -2125,6 +2132,14 @@ pub fn portrait(p: &mut Painter, path: Option<&str>, (name, color): (&str, &str)
     let initial: String = name.trim().chars().next().map(char::to_uppercase).into_iter().flatten().collect();
     let style = Style { font: FontId::SERIF_BOLD, ..Style::semibold(rect.h * 0.46) };
     p.mark_centered(if initial.is_empty() { "?" } else { &initial }, style, rect, ink);
+}
+
+/// Darkens the lowest `height` of the picture in `rect` (its corners
+/// rounded by `radius`), deepest at the foot, so text on it reads.
+pub fn shade(p: &mut Painter, rect: Rect, height: f32, radius: f32) {
+    let ink = [p.theme.scrim[0], p.theme.scrim[1], p.theme.scrim[2], 0.9];
+    let foot = Rect::new(rect.x, rect.bottom() - height, rect.w, height);
+    p.gradient(foot, fade(ink, 0.0), ink, radius);
 }
 
 /// The page's title bar over `area`, its title between `title_x` and
