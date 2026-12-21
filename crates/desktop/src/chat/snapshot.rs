@@ -138,7 +138,7 @@ fn snapshots() {
         let mut ideas = tale(&dir, 0, "The lamp room of the lighthouse; mist against the glass, a bell below.");
         ideas.ideas = Some(super::steer::Ideas {
             conversation: ideas.current,
-            entries: ideas.current().entries.len(),
+            after: ideas.current().entries.last().map(|e| e.id),
             lines: vec![
                 "*I take the boathook from the wall.* \"Then we go down together.\"".into(),
                 "\"Three times. It rang three times, Wren. Whose name was it?\"".into(),
@@ -156,6 +156,7 @@ fn snapshots() {
         persona.portrait = "robin.png".into();
         greeting.library_loaded(Vec::new(), Vec::new(), vec![persona], Portraits::at(dir.clone()));
         let juno = starters::offered().nth(2).expect("a third starter");
+        greeting.starting = Some(juno.name);
         greeting.starter_made(starters::make(starters::Pick::Person(juno), keep(&dir)).0, &mut Vec::new());
         let screens = vec![
             ("empty", empty(&dir)),
@@ -441,6 +442,7 @@ fn keep(dir: &Path) -> impl Fn(&[u8]) -> Result<String, String> {
 fn tale(dir: &Path, index: usize, scene: &str) -> Chat {
     let mut chat = empty(dir);
     let place = &starters::PLACES[index];
+    chat.starting = Some(place.name);
     chat.starter_made(starters::make(starters::Pick::Place(place), keep(dir)).0, &mut Vec::new());
     let player = Player {
         name: "Robin".into(),

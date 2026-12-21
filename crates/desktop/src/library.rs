@@ -716,7 +716,7 @@ pub struct LibraryView {
     shown: Option<Kind>,
     /// Counts changes to the records, so the index knows to filter again.
     revision: u64,
-    /// Paths of the landscapes painted for worlds without a picture, by
+    /// Paths of the landscapes painted for chats and for worlds without a picture, by
     /// world, as of a revision.
     painted: RefCell<(u64, HashMap<String, String>)>,
     /// The index's rows (favourites first) and tag chips, and what they
@@ -858,19 +858,10 @@ impl LibraryView {
         if let Some(path) = self.portrait_path(&world.portrait) {
             return path;
         }
-        // Found once per change to the library, not once per frame.
-        let mut painted = self.painted.borrow_mut();
-        if painted.0 != self.revision {
-            *painted = (self.revision, HashMap::new());
-        }
-        painted
-            .1
-            .entry(world.id.clone())
-            .or_insert_with(|| {
-                let about = format!("{} {}", world.tags.join(" "), world.description);
-                crate::scenery::path(&world.name, &about)
-            })
-            .clone()
+        self.painted(world.id.clone(), || {
+            let about = format!("{} {}", world.tags.join(" "), world.description);
+            crate::scenery::path(&world.name, &about)
+        })
     }
 
     /// The landscape behind a chat with `partner`, lit in their colour: the
@@ -878,8 +869,21 @@ impl LibraryView {
     #[must_use]
     pub fn chat_picture(&self, partner: &Partner, palette: &theme::Palette) -> String {
         let ink = theme::character_color(palette, &partner.name, &partner.color);
-        let about = self.get(Kind::Character, &partner.id).map_or("", |c| c.description.as_str());
-        crate::scenery::tinted(&partner.name, about, [ink[0], ink[1], ink[2]])
+        let color = [ink[0], ink[1], ink[2]];
+        self.painted(format!("{}{}{}", partner.id, theme::to_hex(color), partner.name), || {
+            let about = self.get(Kind::Character, &partner.id).map_or("", |c| c.description.as_str());
+            crate::scenery::tinted(&partner.name, about, color)
+        })
+    }
+
+    /// The path of the picture painted for `key`, which `make` finds: once
+    /// per change to the library, not once per frame.
+    fn painted(&self, key: String, make: impl FnOnce() -> String) -> String {
+        let mut painted = self.painted.borrow_mut();
+        if painted.0 != self.revision {
+            *painted = (self.revision, HashMap::new());
+        }
+        painted.1.entry(key).or_insert_with(make).clone()
     }
 
     /// The picture of `record` for its tile or card: a world always has

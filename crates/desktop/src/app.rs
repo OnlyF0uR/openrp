@@ -1072,12 +1072,12 @@ impl App {
                 self.spawn(move |_, _| import_cards(&portraits));
             }
             Action::AddStarter(pick) => {
-                let Some(Store { portraits, .. }) = self.library.clone() else {
-                    return;
-                };
+                let portraits = self.library.as_ref().map(|store| store.portraits.clone());
                 self.spawn(move |_, _| {
-                    let (made, problems) =
-                        crate::starters::make(pick, |png| portraits.add(png).map_err(|e| e.to_string()));
+                    let (made, problems) = crate::starters::make(pick, |png| {
+                        let portraits = portraits.as_ref().ok_or("there is no data folder")?;
+                        portraits.add(png).map_err(|e| e.to_string())
+                    });
                     for problem in problems {
                         log::error(format!("could not save a starter's portrait: {problem}"));
                     }
@@ -1222,6 +1222,8 @@ impl App {
                 self.gpu_retry = None;
                 let size = self.window.inner_size();
                 self.renderer.resize(size.width, size.height);
+                // The last frame's glyphs and pictures are gone with it.
+                self.stale = true;
             }
             Err(e) => {
                 log::error(format!("cannot restore the GPU: {e}"));

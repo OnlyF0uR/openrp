@@ -9,7 +9,7 @@
 use openrp_core::{CastMember, InputItem, StoredMessage, Usage};
 
 use super::stream::{chat_prompt, input_items, story_prompt};
-use super::{Chat, group_digits, tool_definitions};
+use super::{Chat, Conversation, group_digits, tool_definitions};
 use crate::paint::{Painter, Rect};
 use crate::theme;
 use crate::ui::Ui;
@@ -21,8 +21,8 @@ const ROW: f32 = 26.0;
 
 /// What the next request is made of.
 pub(super) struct Context {
-    /// The conversation, and how many messages it had when it was measured.
-    key: (u64, usize),
+    /// What it was measured of (see [`measured`]).
+    key: Key,
     /// Each part's name and its tokens, about.
     parts: Vec<(&'static str, u64)>,
     /// Tokens at which the story is summarised.
@@ -41,7 +41,30 @@ fn tokens(text: &str) -> u64 {
     narrow.div_ceil(4) + wide
 }
 
+/// About how many tokens the tools of a `story` take; a chat has none.
+fn tool_tokens(story: bool) -> u64 {
+    let tools = if story { tool_definitions() } else { Vec::new() };
+    tools.iter().map(|(name, about, schema)| tokens(name) + tokens(about) + tokens(&schema.to_string())).sum()
+}
+
+/// A conversation, how many messages it had, its last and whether a reply
+/// was on its way: when one of them changes, it is measured again.
+type Key = (u64, usize, Option<u64>, bool);
+
+/// The [`Key`] of `conversation` as it is now.
+fn measured(conversation: &Conversation) -> Key {
+    let entries = &conversation.entries;
+    (conversation.id, entries.len(), entries.last().map(|e| e.id), conversation.busy())
+}
+
 impl Chat {
+    /// About how many tokens of conversation `id`'s next request are there
+    /// whatever was said: its prompt, tools and story state.
+    pub(super) fn fixed_tokens(&self, id: u64) -> u64 {
+        let story = self.conversations.iter().any(|c| c.id == id && c.is_story());
+        tokens(&self.instructions(id)) + tool_tokens(story) + tokens(&self.state(id).unwrap_or_default())
+    }
+
     /// Measures the open conversation's next request.
     fn measure_context(&self) -> Option<Context> {
         let conversation = self.open_conversation()?;
@@ -54,9 +77,7 @@ impl Chat {
         };
         let rules = tokens(&bare);
         let people = tokens(&self.instructions(id)).saturating_sub(rules);
-        let tools = if story { tool_definitions() } else { Vec::new() };
-        let tools: u64 =
-            tools.iter().map(|(name, about, schema)| tokens(name) + tokens(about) + tokens(&schema.to_string())).sum();
+        let tools = tool_tokens(story);
         let history: Vec<StoredMessage> = conversation.entries.iter().map(|e| e.message.clone()).collect();
         let turns: u64 = input_items(&history)
             .iter()
@@ -81,7 +102,7 @@ impl Chat {
         ];
         let billed = |m: &&StoredMessage| m.is_reply() && m.usage.input_tokens > 0;
         Some(Context {
-            key: (id, conversation.entries.len()),
+            key: measured(conversation),
             parts: parts.into_iter().filter(|(_, n)| *n > 0).collect(),
             limit: self.summary_limit(id),
             last: history.iter().rev().find(billed).map(|m| m.usage),
@@ -93,7 +114,7 @@ impl Chat {
     #[allow(clippy::many_single_char_names, reason = "coordinates and sizes, named as everywhere in the drawing code")]
     pub(super) fn draw_context(&mut self, p: &mut Painter, ui: &mut Ui) {
         let t = p.theme;
-        let Some(key) = self.open_conversation().map(|c| (c.id, c.entries.len())) else { return };
+        let Some(key) = self.open_conversation().map(measured) else { return };
         if self.context.as_ref().is_none_or(|c| c.key != key) {
             self.context = self.measure_context();
         }

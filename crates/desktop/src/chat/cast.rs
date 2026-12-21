@@ -61,6 +61,12 @@ enum RowClick {
 }
 
 impl Chat {
+    /// Whether Home is what the page shows.
+    fn at_home(&self) -> bool {
+        let empty = |c: &Conversation| c.is_fresh() && c.world.is_none() && !c.roleplay();
+        self.page == Page::Chat && self.open_conversation().is_none_or(empty)
+    }
+
     /// Starts a story in `world` and shows it.
     pub(super) fn play(&mut self, world: String) {
         self.new_conversation();
@@ -120,10 +126,15 @@ impl Chat {
     }
 
     /// A starter picked on Home was made: it joins the library, and the
-    /// chat with them, or a story in the world with its cast, begins.
+    /// chat with them, or a story in the world with its cast, begins, unless
+    /// the user went elsewhere meanwhile.
     pub fn starter_made(&mut self, made: crate::starters::Made, actions: &mut Vec<Action>) {
         use crate::starters::Pick;
+        let waiting = self.starting.take().is_some();
         self.library.add_starter(made.characters, made.world, actions);
+        if !waiting || !self.at_home() {
+            return;
+        }
         match made.pick {
             Pick::Person(person) => self.chat_with(&person.id(), false, actions),
             Pick::Place(place) => {
@@ -199,7 +210,7 @@ impl Chat {
         }
         // Whom the user's latest message names who is not cast yet.
         let said = conversation.entries.iter().rev().find(|e| e.message.role == Role::User && !e.message.failed);
-        let newcomers = said.map_or_else(Vec::new, |e| {
+        let newcomers = said.filter(|e| !super::steer::is_nudge(&e.message.content)).map_or_else(Vec::new, |e| {
             super::names::unknown(&e.message.content, &conversation.cast, conversation.player.as_ref())
         });
         Some(super::stream::story_state(
@@ -755,6 +766,26 @@ mod tests {
         let Some(Action::Send(job)) = actions.last() else { panic!("not sent") };
         assert_eq!(job.instructions, prompt);
         assert!(job.tools, "stories offer the story's tools");
+    }
+
+    #[test]
+    fn a_starter_begins_unless_the_user_moved_on() {
+        use crate::starters::{self, Pick};
+        let make = |pick| starters::make(pick, |_| Err("no disk".into())).0;
+        let mut chat = Chat::new(None, Reasoning::Auto, Vec::new());
+        let mut actions = Vec::new();
+        chat.starting = Some("Saltmere");
+        chat.starter_made(make(Pick::Place(&starters::PLACES[0])), &mut actions);
+        assert!(chat.starting.is_none());
+        assert_eq!(chat.current().cast.len(), 3);
+        let world = chat.current().world.clone().expect("a story in it");
+        assert_eq!(chat.library.get(Kind::World, &world).map(|w| w.name.as_str()), Some("Saltmere"));
+        // Picked again, or arriving late: in the library, once, and nothing opens.
+        chat.starting = Some("Wren Alder");
+        let wren = starters::offered().next().expect("someone");
+        chat.starter_made(make(Pick::Person(wren)), &mut actions);
+        assert_eq!(chat.library.list(Kind::Character).len(), 3);
+        assert_eq!(chat.current().world, Some(world), "the story stays open");
     }
 
     #[test]
