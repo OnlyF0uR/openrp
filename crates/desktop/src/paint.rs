@@ -2,6 +2,7 @@
 
 use crate::gpu::Instance;
 use crate::image::{ImageAtlas, ImageKey, Lookup};
+use crate::look::Weather;
 use crate::text::{Align, Fonts, GlyphAtlas, Style, TextLayout};
 use crate::theme::Palette;
 
@@ -89,6 +90,20 @@ const KIND_SHAPE: f32 = 0.0;
 const KIND_GLYPH: f32 = 1.0;
 const KIND_IMAGE: f32 = 2.0;
 const KIND_GRADIENT: f32 = 3.0;
+const KIND_WEATHER: f32 = 4.0;
+
+/// Sets the clock of the weather among `instances` that moves; returns
+/// whether there is any. A frame in which only the weather moved is the
+/// last one's instances with this one number changed: nothing is laid out
+/// again.
+pub fn set_weather_clock(instances: &mut [Instance], clock: f32) -> bool {
+    let mut any = false;
+    for instance in instances.iter_mut().filter(|i| i.params[3] == KIND_WEATHER && i.uv[0] > 0.0) {
+        instance.params[2] = clock;
+        any = true;
+    }
+    any
+}
 
 /// Records draw calls for one frame.
 pub struct Painter<'a> {
@@ -102,6 +117,8 @@ pub struct Painter<'a> {
     clip: Rect,
     /// Colours of the active scheme.
     pub theme: Palette,
+    /// Seconds the weather has been moving for ([`Painter::weather`]).
+    pub clock: f32,
     /// Set when the glyph atlas ran out of space mid-frame.
     pub atlas_full: bool,
 }
@@ -119,7 +136,7 @@ impl<'a> Painter<'a> {
         out.clear();
         atlas.next_frame();
         images.next_frame();
-        Self { fonts, atlas, images, out, scale, clip: viewport, theme: *theme, atlas_full: false }
+        Self { fonts, atlas, images, out, scale, clip: viewport, theme: *theme, clock: 0.0, atlas_full: false }
     }
 
     /// Draws the image file at `path` scaled to cover `rect` (cropping the
@@ -166,13 +183,44 @@ impl<'a> Painter<'a> {
         } else {
             ((SIDE * rect.w / rect.h).max(2.0), SIDE)
         };
-        let key = ImageKey { path: path.to_owned(), w: w.round() as u32, h: h.round() as u32 };
+        self.stretched(path, rect, radius, alpha, (w.round() as u32, h.round() as u32));
+    }
+
+    /// Draws the image at `path` over `rect` from a thumbnail of exactly
+    /// `(w, h)` pixels, whatever size `rect` is: a large picture behind a
+    /// page keeps one thumbnail while the window is resized. `rect` should
+    /// have the thumbnail's proportions.
+    pub fn stretched(&mut self, path: &str, rect: Rect, radius: f32, alpha: f32, (w, h): (u32, u32)) {
+        let key = ImageKey { path: path.to_owned(), w, h };
         if let Lookup::Ready(uv) = self.images.lookup(&key) {
             // Inset half a texel, so filtering never reaches the atlas's
             // neighbouring images.
             let uv = [uv[0] + 0.5, uv[1] + 0.5, uv[2] - 1.0, uv[3] - 1.0];
             self.push(rect, [1.0, 1.0, 1.0, alpha], [1.0; 4], [radius, 0.0, 0.0, KIND_IMAGE], uv);
         }
+    }
+
+    /// Draws `weather` over the page `rect` in `color`, thinned to `within`
+    /// over the column of text from `column.0`, `column.1` wide. It moves
+    /// with [`Painter::clock`] when `living`, else it holds still.
+    pub fn weather(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        (weather, living): (Weather, bool),
+        color: Color,
+        (column, within): ((f32, f32), f32),
+    ) {
+        let middle = column.0 + column.1 * 0.5 - (rect.x + rect.w * 0.5);
+        // Held still some way in, once everything has spread out.
+        let clock = if living { self.clock } else { 40.0 };
+        self.push(
+            rect,
+            color,
+            [middle, column.1 * 0.5, within, 0.0],
+            [radius, weather.code(), clock, KIND_WEATHER],
+            [f32::from(u8::from(living)), 0.0, 0.0, 0.0],
+        );
     }
 
     /// Restricts subsequent drawing to `rect` (intersected with the current

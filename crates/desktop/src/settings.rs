@@ -9,6 +9,7 @@ use winit::window::CursorIcon;
 
 use crate::app::Action;
 use crate::chat::{ReasoningView, format_cost, group_digits};
+use crate::look::{Atmosphere, Choice, Face, Layout, Look, Size};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::provider::ProviderForm;
 use crate::text::Style;
@@ -22,6 +23,12 @@ const SIZE: (f32, f32) = (940.0, 660.0);
 const NAV: f32 = 196.0;
 /// Height of a settings row.
 pub const ROW_H: f32 = 58.0;
+
+/// The memory spans offered: their name and how many tokens each is.
+const SPANS: [(&str, u64); 5] =
+    [("16k", 16_000), ("32k", 32_000), ("64k", DEFAULT_SPAN), ("128k", 128_000), ("All", u64::MAX)];
+/// The span without a pick; the cap `chat::stream` uses.
+const DEFAULT_SPAN: u64 = crate::chat::MAX_CONTEXT;
 
 /// Usage summed over every saved session.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -184,8 +191,8 @@ impl SettingsView {
         ui: &mut Ui,
         view: Rect,
         scheme: Scheme,
-        reasoning: ReasoningView,
-        utility: &str,
+        (reasoning, look): (ReasoningView, Look),
+        (utility, span): (&str, Option<u64>),
         totals: Totals,
         busy: bool,
         actions: &mut Vec<Action>,
@@ -239,15 +246,49 @@ impl SettingsView {
         match self.tab {
             Tab::Appearance => {
                 y = heading(p, x, y, "Theme");
-                let preview_h = (card_w * 0.58).round();
-                let card_h = preview_h + 46.0;
+                let count = Scheme::ALL.len() as f32;
+                let tile_w = ((width - 10.0 * (count - 1.0)) / count).floor();
+                let preview_h = (tile_w * 0.62).round();
+                let card_h = preview_h + 38.0;
                 for (i, choice) in Scheme::ALL.into_iter().enumerate() {
-                    let tile = Rect::new(x + i as f32 * (card_w + 12.0), y, card_w, card_h);
+                    let tile = Rect::new(x + i as f32 * (tile_w + 10.0), y, tile_w, card_h);
                     if theme_card(p, ui, tile, preview_h, choice, choice == scheme) && choice != scheme {
                         actions.push(Action::SetTheme(choice));
                     }
                 }
-                y += card_h + 34.0;
+                y += card_h + 30.0;
+
+                y = heading(p, x, y, "Stories");
+                let mut picked = look;
+                let mut line = |p: &mut Painter, ui: &mut Ui, glyph, title: &str, about: &str, labels: &[&str], at| {
+                    let line = Rect::new(x, y, width, ROW_H);
+                    let w = 74.0 * labels.len() as f32;
+                    row(p, line, glyph, title, about, w + 26.0);
+                    y += ROW_H + 6.0;
+                    segmented(p, ui, control(line, w), labels, at)
+                };
+                let about = "Bubbles beside portraits, or a page of a book.";
+                if let Some(i) = line(p, ui, icon::MESSAGE, "Layout", about, &Layout::labels(), look.layout.index()) {
+                    picked.layout = Layout::at(i);
+                }
+                let about = "What the story is set in.";
+                if let Some(i) = line(p, ui, icon::BOOK, "Typeface", about, &Face::labels(), look.face.index()) {
+                    picked.face = Face::at(i);
+                }
+                let about = "How large the story is set.";
+                if let Some(i) = line(p, ui, icon::TYPE, "Text size", about, &Size::labels(), look.size.index()) {
+                    picked.size = Size::at(i);
+                }
+                let about = "The world's picture and the scene's weather, behind the story.";
+                if let Some(i) =
+                    line(p, ui, icon::CLOUD_RAIN, "Atmosphere", about, &Atmosphere::labels(), look.atmosphere.index())
+                {
+                    picked.atmosphere = Atmosphere::at(i);
+                }
+                if picked != look {
+                    actions.push(Action::SetLook(picked));
+                }
+                y += 24.0;
 
                 y = heading(p, x, y, "Replies");
                 let line = Rect::new(x, y, width, ROW_H);
@@ -271,6 +312,25 @@ impl SettingsView {
                 let tip = p.layout(
                     "A cheaper model here saves money: it never writes the story itself. Summaries use the story's model when this \
                      one holds less context.",
+                    theme::TINY,
+                    Some(width),
+                );
+                p.text(&tip, x, y, t.text_faint);
+                y += tip.height() + 30.0;
+
+                y = heading(p, x, y, "Memory span");
+                let line = Rect::new(x, y, width, ROW_H);
+                let w = 66.0 * SPANS.len() as f32;
+                row(p, line, icon::HISTORY, "Tokens kept", "How much of a story is sent word for word.", w + 26.0);
+                let at = SPANS.iter().position(|(_, tokens)| *tokens == span.unwrap_or(DEFAULT_SPAN)).unwrap_or(2);
+                let labels = SPANS.map(|(label, _)| label);
+                if let Some(i) = segmented(p, ui, control(line, w), &labels, at) {
+                    actions.push(Action::SetMemorySpan(Some(SPANS[i].1).filter(|s| *s != DEFAULT_SPAN)));
+                }
+                y += ROW_H + 14.0;
+                let tip = p.layout(
+                    "Past this, older turns are summarised; memories and recall bring back what matters. Less is cheaper and faster \
+                     on every reply; more keeps the exact words. A model that holds less uses three quarters of what it holds.",
                     theme::TINY,
                     Some(width),
                 );

@@ -14,9 +14,10 @@ use crate::app::Action;
 use crate::doc::{Doc, INK_MUTED, INK_TEXT};
 use crate::form::FIELD_PAD;
 use crate::library::{Kind, LibraryView, portrait};
+use crate::look::{Layout, Look};
 use crate::paint::{Color, Painter, Rect, fade, mix};
 use crate::text::TextLayout;
-use crate::theme::{self, Palette};
+use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, icon, icon_button, id};
 
 /// Vertical space between messages.
@@ -39,6 +40,14 @@ const BUBBLE_EDIT_MIN_H: f32 = 44.0;
 const AVATAR: f32 = 44.0;
 /// Space between a portrait and its bubble.
 const AVATAR_GAP: f32 = 14.0;
+/// Size of the portrait beside a name on a page set as a novel.
+const MARK: f32 = 26.0;
+/// How far a novel's text stays in from the column's edge, right of the
+/// portraits.
+const MARGIN: f32 = 40.0;
+/// How much of the column a bubble leaves free on its far side, so who
+/// speaks reads from where the bubble stands.
+const FAR_SIDE: f32 = 58.0;
 /// Height of the name row above a bubble.
 const NAME_H: f32 = 24.0;
 /// Vertical space between the parts of a story reply.
@@ -56,6 +65,39 @@ struct Target {
     doc: usize,
     origin: (f32, f32),
     rect: Rect,
+}
+
+/// How far what characters say stays in from the column's left edge.
+fn inset(layout: Layout) -> f32 {
+    match layout {
+        Layout::Bubbles => AVATAR + AVATAR_GAP,
+        Layout::Novel => MARGIN,
+    }
+}
+
+/// Space between a bubble's edge and its text; a novel has no bubbles.
+fn padding(layout: Layout) -> (f32, f32) {
+    if layout == Layout::Novel { (0.0, 0.0) } else { BOX_PAD }
+}
+
+/// The width what someone says is wrapped at, in a column `width` wide.
+fn said_wrap(layout: Layout, width: f32) -> f32 {
+    let far = if layout == Layout::Bubbles && width > 460.0 { FAR_SIDE } else { 0.0 };
+    width - inset(layout) - far - 2.0 * padding(layout).0
+}
+
+/// Where the words laid out as `doc` stand, under the name at `(x, y)`: a
+/// bubble as wide as they need, at the right for the user (`mine`).
+fn bubble(layout: Layout, (x, y): (f32, f32), width: f32, doc: &Doc, mine: bool) -> Rect {
+    let pad = padding(layout);
+    let y = y + NAME_H;
+    let height = doc.height + 2.0 * pad.1;
+    if layout == Layout::Novel {
+        return Rect::new(x + MARGIN, y, width - MARGIN, height);
+    }
+    let w = (doc.content_width().ceil() + 2.0 * pad.0).clamp(56.0, said_wrap(layout, width) + 2.0 * pad.0);
+    let left = if mine { x + width - inset(layout) - w } else { x + inset(layout) };
+    Rect::new(left, y, w, height)
 }
 
 impl Entry {
@@ -82,21 +124,21 @@ impl Entry {
     }
 
     /// Lays out stale parts at `width`; returns their height.
-    fn measure_parts(&mut self, p: &Painter, width: f32) -> f32 {
+    fn measure_parts(&mut self, p: &Painter, width: f32, look: Look) -> f32 {
         self.part_docs.truncate(self.parts.len());
         let mut height = 0.0;
         for (k, part) in self.parts.iter().enumerate() {
             let wrap = match part {
-                Part::Said { .. } => width - AVATAR - AVATAR_GAP - 2.0 * BOX_PAD.0,
+                Part::Said { .. } => said_wrap(look.layout, width),
                 Part::Scene(_) => width - 2.0 * SCENE_INSET,
-                Part::Note(_) => width - AVATAR - AVATAR_GAP,
+                Part::Note(_) => width - inset(look.layout),
             };
             if !self.part_docs.get(k).is_some_and(|(built, doc)| built == part && doc.fits(wrap, p.scale)) {
                 let previous = self.part_docs.get_mut(k).map(|(_, doc)| std::mem::take(doc));
                 let doc = match part {
                     // While a reply streams, only its last bubble grows.
-                    Part::Said { text, .. } => Doc::speech(p.fonts, text, wrap, p.scale, previous),
-                    Part::Scene(scene) => Doc::plain(p.fonts, scene, theme::SCENE, wrap, p.scale),
+                    Part::Said { text, .. } => Doc::speech(p.fonts, text, look.prose(), (wrap, p.scale), previous),
+                    Part::Scene(scene) => Doc::plain(p.fonts, scene, look.scene(), wrap, p.scale),
                     Part::Note(note) => Doc::plain(p.fonts, note, theme::SMALL, wrap, p.scale),
                 };
                 if k < self.part_docs.len() {
@@ -106,7 +148,7 @@ impl Entry {
                 }
             }
             let gap = if k > 0 { PART_GAP } else { 0.0 };
-            height += gap + part_height(part, &self.part_docs[k].1);
+            height += gap + part_height(part, &self.part_docs[k].1, look.layout);
         }
         height
     }
@@ -120,15 +162,17 @@ impl Entry {
         width: f32,
         (live, caption): (bool, bool),
         voice: Voice<'_>,
-        view: ReasoningView,
+        (view, look): (ReasoningView, Look),
     ) -> f32 {
         let (story, _, _) = voice;
+        // Beside characters, everything stands in line with what they say.
+        let indent = if story { inset(look.layout) } else { 0.0 };
         self.refresh_display(live, voice);
         let boxed = self.boxed();
         let summary = self.message.compaction && !boxed;
         let said = self.said(story);
         let wrap = if said {
-            width - AVATAR - AVATAR_GAP - 2.0 * BOX_PAD.0
+            said_wrap(look.layout, width)
         } else if boxed {
             width - 2.0 * BOX_PAD.0
         } else if summary {
@@ -139,14 +183,14 @@ impl Entry {
         let key = (self.display.len(), boxed);
         let doc_h = if self.bubbles() {
             self.doc = None;
-            self.measure_parts(p, width)
+            self.measure_parts(p, width, look)
         } else {
             self.part_docs.clear();
             if self.doc.as_ref().is_none_or(|d| !d.fits(wrap, p.scale)) || self.doc_key != key {
                 let previous = self.doc.take();
                 self.doc = Some(if self.said(story) {
                     // The user's *actions* are muted, as the characters' are.
-                    Doc::speech(p.fonts, &self.display, wrap, p.scale, previous)
+                    Doc::speech(p.fonts, &self.display, look.prose(), (wrap, p.scale), previous)
                 } else if boxed {
                     Doc::plain(p.fonts, &self.display, theme::BODY, wrap, p.scale)
                 } else {
@@ -157,7 +201,7 @@ impl Entry {
             self.doc.as_ref().map_or(0.0, |d| d.height)
         };
         if said {
-            return (NAME_H + doc_h + 2.0 * BOX_PAD.1).max(AVATAR);
+            return said_height(doc_h, look.layout);
         }
         if boxed {
             return doc_h + 2.0 * BOX_PAD.1;
@@ -172,7 +216,7 @@ impl Entry {
         if self.reasoning_row(live, view) {
             height += REASONING_ROW;
             if self.reasoning_shown(view) {
-                let rwrap = width - 14.0;
+                let rwrap = width - 14.0 - indent;
                 if self.reasoning_doc.as_ref().is_none_or(|d| !d.fits(rwrap, p.scale))
                     || self.reasoning_len != self.message.reasoning.len()
                 {
@@ -242,7 +286,8 @@ impl Chat {
         }
         let selection = self.selection.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
         let current = self.current;
-        let reasoning_view = self.reasoning_view;
+        let (reasoning_view, look) = (self.reasoning_view, self.look);
+        let shown = (reasoning_view, look);
         let models = &self.models;
         // A chat opens with who it is with, atop its messages.
         let intro = self.intro();
@@ -278,7 +323,7 @@ impl Chat {
                     self.draw_home(p, ui, view, actions);
                     return;
                 };
-                let path = world.and_then(|w| self.library.portrait_path(&w.portrait));
+                let path = world.map(|w| self.library.world_picture(w));
                 draw_empty(p, view, (world.map_or("A deleted world", |w| w.name.as_str()), path.as_deref()));
                 return;
             }
@@ -313,8 +358,7 @@ impl Chat {
         let mut edit = self.turn_edit.as_mut().filter(|e| e.conversation == current);
         let slots: Vec<(u64, Option<String>)> =
             edit.as_ref().map_or_default(|e| e.slots.iter().map(|s| (s.entry, s.character.clone())).collect());
-        let field_w =
-            |character: &Option<String>| if character.is_some() { width - AVATAR - AVATAR_GAP } else { width };
+        let field_w = |character: &Option<String>| if character.is_some() { width - inset(look.layout) } else { width };
         let mut edit_layouts: Vec<Option<TextLayout>> = edit.as_ref().map_or_default(|e| {
             slots
                 .iter()
@@ -367,7 +411,7 @@ impl Chat {
                 width,
                 live,
                 (story, partner, &user),
-                reasoning_view,
+                shown,
             );
             if height > 0.0 {
                 content_h += height + MESSAGE_GAP;
@@ -456,6 +500,7 @@ impl Chat {
         let mut effects = Effects::default();
         let entry_count = conversation.entries.len();
         let mut turn_top = y;
+        let indent = if story { inset(look.layout) } else { 0.0 };
         // Whom replies took out of the story: their earlier bubbles keep their faces.
         let departed = departed(&conversation.entries);
         for (index, entry) in conversation.entries.iter_mut().enumerate() {
@@ -470,7 +515,7 @@ impl Chat {
                 width,
                 live,
                 (story, partner, &user),
-                reasoning_view,
+                shown,
             );
             if height <= 0.0 {
                 continue;
@@ -499,8 +544,8 @@ impl Chat {
                     let field = if let Some(name) = character {
                         // Where the bubble was: under the name, beside the portrait.
                         let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
-                        let (column, _) = speaker(p, people, name, (x, top), width, 0.0);
-                        Rect::new(column, top + NAME_H, width - AVATAR - AVATAR_GAP, field_heights[k])
+                        speaker(p, people, name, (x, top), width, (look.layout, false, 0.0));
+                        Rect::new(x + indent, top + NAME_H, width - indent, field_heights[k])
                     } else {
                         Rect::new(x, top, width, field_heights[k])
                     };
@@ -534,21 +579,29 @@ impl Chat {
             if entry.boxed() {
                 let bottom = area.bottom() - if anchors[index].is_some() { META_H } else { 0.0 };
                 let mut boxed = Rect::new(area.x, area.y, area.w, bottom - area.y);
+                let mut pad = BOX_PAD;
                 let (fill, border, color) = if entry.message.failed {
                     (fade(t.danger, 0.08), fade(t.danger, 0.4), t.danger)
                 } else if entry.said(story) {
-                    // The user's turn reads like the cast's: their character speaks.
+                    // Their character speaks, from the other side of the page.
                     let name = player.as_ref().map_or("You", |p| p.name.as_str());
                     let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
-                    let (column, ink) = speaker(p, people, name, (x, area.y), width, 0.0);
-                    boxed = Rect::new(column, area.y + NAME_H, area.right() - column, bottom - area.y - NAME_H);
-                    let (fill, border) = bubble_colors(&t, ink);
-                    (fill, border, t.text)
+                    let ink = speaker(p, people, name, (x, area.y), width, (look.layout, true, 0.0));
+                    pad = padding(look.layout);
+                    if let Some(doc) = &entry.doc {
+                        boxed = bubble(look.layout, (x, area.y), width, doc, true);
+                    }
+                    if look.layout == Layout::Bubbles {
+                        draw_bubble(p, boxed, ink, true, 1.0);
+                    }
+                    ([0.0; 4], [0.0; 4], t.text)
                 } else {
                     (t.surface, t.border, t.text)
                 };
-                p.bordered(boxed, fill, theme::RADIUS + 4.0, 1.0, border);
-                let origin = (boxed.x + BOX_PAD.0, boxed.y + BOX_PAD.1);
+                if border[3] > 0.0 {
+                    p.bordered(boxed, fill, theme::RADIUS + 4.0, 1.0, border);
+                }
+                let origin = (boxed.x + pad.0, boxed.y + pad.1);
                 if let Some(doc) = entry.doc.as_mut().filter(|_| !entry.display.is_empty()) {
                     if let Some((a, b)) = sel(1, doc) {
                         doc.draw_selection(p, origin, a, b);
@@ -558,11 +611,11 @@ impl Chat {
                         entry: index,
                         doc: 1,
                         origin,
-                        rect: Rect::new(origin.0, origin.1, boxed.w - 2.0 * BOX_PAD.0, doc.height),
+                        rect: Rect::new(origin.0, origin.1, boxed.w - 2.0 * pad.0, doc.height),
                     });
                 }
                 if let Some(buttons) = &actions_for {
-                    let clicked = turn_buttons(p, ui, area.right(), boxed.bottom() + 6.0, buttons).map(|c| (c, index));
+                    let clicked = turn_buttons(p, ui, boxed.right(), bottom + 6.0, buttons).map(|c| (c, index));
                     effects.turn = effects.turn.take().or(clicked);
                 }
                 continue;
@@ -618,14 +671,14 @@ impl Chat {
                     pulse: thinking,
                     key: id(("reasoning", entry.id)),
                 };
-                if toggle_row(p, ui, (x, top), &row, in_view) {
+                if toggle_row(p, ui, (x + indent, top), &row, in_view) {
                     entry.reasoning_open = Some(!open);
                     ui.animating = true;
                 }
                 top += REASONING_ROW;
                 if let Some(doc) = entry.reasoning_doc.as_mut().filter(|_| open) {
-                    let origin = (x + 14.0, top);
-                    p.rect(Rect::new(x, top, 2.0, doc.height), t.border_strong, 1.0);
+                    let origin = (x + indent + 14.0, top);
+                    p.rect(Rect::new(x + indent, top, 2.0, doc.height), t.border_strong, 1.0);
                     if let Some((a, b)) = sel(0, doc) {
                         doc.draw_selection(p, origin, a, b);
                     }
@@ -635,7 +688,7 @@ impl Chat {
                         entry: index,
                         doc: 0,
                         origin,
-                        rect: Rect::new(origin.0, origin.1, width - 14.0, doc.height),
+                        rect: Rect::new(origin.0, origin.1, width - 14.0 - indent, doc.height),
                     });
                     top += doc.height + 12.0;
                 }
@@ -648,14 +701,14 @@ impl Chat {
                 // Bare "thinking" dots when reasoning is hidden.
                 for dot in 0..3 {
                     let phase = (ui.time * 5.0 - dot as f32 * 0.7).sin() * 0.5 + 0.5;
-                    let dot_rect = Rect::new(x + dot as f32 * 11.0, top + 9.0 - phase * 3.0, 6.0, 6.0);
+                    let dot_rect = Rect::new(x + indent + dot as f32 * 11.0, top + 9.0 - phase * 3.0, 6.0, 6.0);
                     p.rect(dot_rect, fade(t.text_muted, 0.3 + 0.7 * phase), 3.0);
                 }
                 ui.animating = true;
                 continue;
             }
             if entry.bubbles() {
-                let column = x + AVATAR + AVATAR_GAP;
+                let column = x + indent;
                 // Whoever a live reply is giving voice to right now.
                 let speaking = if live {
                     entry.part_docs.iter().rposition(|(part, _)| matches!(part, Part::Said { .. }))
@@ -667,7 +720,7 @@ impl Chat {
                     if k > 0 {
                         top += PART_GAP;
                     }
-                    let height = part_height(part, doc);
+                    let height = part_height(part, doc, look.layout);
                     if top > view.bottom() || top + height < view.y {
                         top += height;
                         continue;
@@ -697,8 +750,9 @@ impl Chat {
                                 .iter()
                                 .find(|m| note.strip_prefix(m.name.as_str()).is_some_and(|rest| rest.starts_with(' ')));
                             let ink = about.map_or(t.border_strong, |m| theme::character_color(&t, &m.name, &m.color));
-                            p.rect(Rect::new(x + AVATAR * 0.5 - 3.0, y + mid - 3.0, 6.0, 6.0), ink, 3.0);
-                            ((column, y), t.text_faint, Rect::new(column, y, width - AVATAR - AVATAR_GAP, doc.height))
+                            let dot = (indent - AVATAR_GAP) * 0.5;
+                            p.rect(Rect::new(x + dot - 3.0, y + mid - 3.0, 6.0, 6.0), ink, 3.0);
+                            ((column, y), t.text_faint, Rect::new(column, y, width - indent, doc.height))
                         }
                         Part::Said { character, .. } => {
                             let glow = if speaking == Some(k) {
@@ -708,18 +762,15 @@ impl Chat {
                                 0.0
                             };
                             let people = (&conversation.cast[..], player.as_ref(), library, &departed[..]);
-                            let (column, ink) = speaker(p, people, character, (x, y), width, glow);
-                            // Every bubble spans the column, whatever its text.
-                            let bubble = Rect::new(
-                                column,
-                                y + NAME_H,
-                                width - AVATAR - AVATAR_GAP,
-                                doc.height + 2.0 * BOX_PAD.1,
-                            );
-                            let (fill, border) = bubble_colors(&t, ink);
-                            p.bordered(bubble, fill, theme::RADIUS + 4.0, 1.0, border);
-                            let origin = (bubble.x + BOX_PAD.0, bubble.y + BOX_PAD.1);
-                            (origin, t.text, Rect::new(origin.0, origin.1, bubble.w - 2.0 * BOX_PAD.0, doc.height))
+                            let ink = speaker(p, people, character, (x, y), width, (look.layout, false, glow));
+                            let bubble = bubble(look.layout, (x, y), width, doc, false);
+                            if look.layout == Layout::Bubbles {
+                                draw_bubble(p, bubble, ink, false, appear);
+                            }
+                            let pad = padding(look.layout);
+                            let origin = (bubble.x + pad.0, bubble.y + pad.1);
+                            let color = fade(t.text, appear);
+                            (origin, color, Rect::new(origin.0, origin.1, bubble.w - 2.0 * pad.0, doc.height))
                         }
                     };
                     if let Some((a, b)) = sel(doc_id, doc) {
@@ -731,11 +782,6 @@ impl Chat {
                     let event = doc.draw(p, ui, origin, color, in_view, None);
                     effects.link = effects.link.take().or(event.open_link);
                     targets.push(Target { entry: index, doc: doc_id, origin, rect });
-                    if appear < 1.0 {
-                        // Fading in: the background, thinning, over what was drawn.
-                        let cover = Rect::new(x - AVATAR_GAP, y - 4.0, width + 2.0 * AVATAR_GAP, height + 8.0);
-                        p.rect(cover, fade(t.bg, 1.0 - appear), 0.0);
-                    }
                     top += height;
                 }
             } else if let Some(doc) = &mut entry.doc {
@@ -764,20 +810,23 @@ impl Chat {
             let meta_y = top + 6.0;
             if let Some(text) = caption {
                 let caption = p.layout(text, theme::TINY, None);
-                p.text(&caption, x, meta_y + (24.0 - caption.height()) * 0.5, t.text_faint);
+                p.text(&caption, x + indent, meta_y + (24.0 - caption.height()) * 0.5, t.text_faint);
             }
+            // Under the widest bubble's edge.
+            let far =
+                if story { width - indent - said_wrap(look.layout, width) - 2.0 * padding(look.layout).0 } else { 0.0 };
             let is_copied = copied.is_some_and(|(id, code, _)| id == entry.id && code.is_none());
             let has_copy = !shown.is_empty();
             let reply = Rect::new(x, turn_top, width, area.bottom() - turn_top);
             if has_copy && ((in_view && ui.hovered(reply)) || is_copied) {
                 let glyph = if is_copied { icon::CHECK } else { icon::COPY };
-                if icon_button(p, ui, Rect::new(area.right() - 28.0, meta_y, 28.0, 26.0), glyph, true) {
+                if icon_button(p, ui, Rect::new(area.right() - far - 28.0, meta_y, 28.0, 26.0), glyph, true) {
                     effects.copy = Some((entry.id, None, shown.clone()));
                 }
             }
             // The turn's actions, left of Copy (which keeps its place).
             if let Some(buttons) = &actions_for {
-                let right = area.right() - if has_copy { 30.0 } else { 0.0 };
+                let right = area.right() - far - if has_copy { 30.0 } else { 0.0 };
                 effects.turn = effects.turn.take().or(turn_buttons(p, ui, right, meta_y, buttons).map(|c| (c, index)));
             }
         }
@@ -995,19 +1044,19 @@ fn turn_buttons(p: &mut Painter, ui: &mut Ui, right: f32, y: f32, buttons: &Turn
 
 /// Draws the portrait of whoever `name` means in the story (a cast member,
 /// the user's character, or someone `departed`, with the library that
-/// holds the images) at
-/// `(x, top)`, ringed in their colour, and their name beside it in that
-/// colour, in a column `width` wide: their name now, even when the reply
-/// used an older or shorter one. `glow` (0 to 1) brightens the ring while
-/// they speak. Returns where their bubble starts, and their colour.
+/// holds the images) at the top of the column at `(x, top)`, `width` wide,
+/// and their name beside it in their colour: their name now, even when the
+/// reply used an older or shorter one. Bubbles have the user (`mine`) at
+/// the right. `glow` (0 to 1) brightens the ring while they speak. Returns
+/// their colour.
 fn speaker(
     p: &mut Painter,
     (cast, player, library, departed): (&[CastMember], Option<&Player>, &LibraryView, &[CastMember]),
     name: &str,
     (x, top): (f32, f32),
     width: f32,
-    glow: f32,
-) -> (f32, Color) {
+    (layout, mine, glow): (Layout, bool, f32),
+) -> Color {
     let (shown, image, color) = match names::resolve(cast, player, name) {
         Some(Who::Member(index)) => {
             (cast[index].name.as_str(), cast[index].portrait.as_str(), cast[index].color.as_str())
@@ -1024,16 +1073,28 @@ fn speaker(
         },
     };
     let ink = theme::character_color(&p.theme, shown, color);
-    let face = Rect::new(x, top, AVATAR, AVATAR);
+    let novel = layout == Layout::Novel;
+    let right = mine && !novel;
+    let side = if novel { MARK } else { AVATAR };
+    let face = Rect::new(if right { x + width - side } else { x }, top, side, side);
     let path = library.portrait_path(image);
-    portrait(p, path.as_deref(), (shown, color), face, AVATAR * 0.5);
-    let ring = Rect::new(face.x - 3.0, face.y - 3.0, face.w + 6.0, face.h + 6.0);
-    p.bordered(ring, [0.0; 4], ring.w * 0.5, 1.5 + glow, fade(ink, 0.45 + 0.55 * glow));
-    let column = x + AVATAR + AVATAR_GAP;
+    if glow > 0.0 {
+        // Light in their colour falls around whoever is speaking.
+        p.shadow(face, fade(ink, 0.35 * glow), side * 0.5, 14.0);
+    }
+    portrait(p, path.as_deref(), (shown, color), face, side * 0.5);
+    let gap = if novel { 2.0 } else { 3.0 };
+    let ring = Rect::new(face.x - gap, face.y - gap, face.w + 2.0 * gap, face.h + 2.0 * gap);
+    p.bordered(ring, [0.0; 4], ring.w * 0.5, 1.5 + glow * 0.5, fade(ink, 0.45 + 0.55 * glow));
     let mut label = p.layout(shown, theme::LABEL, None);
-    label.truncate(p.fonts, width - AVATAR - AVATAR_GAP);
-    p.text(&label, column + 2.0, top + (NAME_H - 4.0 - label.height()) * 0.5, ink);
-    (column, ink)
+    label.truncate(p.fonts, width - 2.0 * inset(layout));
+    let left = if right {
+        x + width - inset(layout) - 2.0 - label.width()
+    } else {
+        x + inset(layout) + if novel { 0.0 } else { 2.0 }
+    };
+    p.text(&label, left, top + (NAME_H - 4.0 - label.height()) * 0.5, ink);
+    ink
 }
 
 /// The members the replies in `entries` took out of the story for good, as
@@ -1044,19 +1105,31 @@ fn departed(entries: &[Entry]) -> Vec<CastMember> {
     removed.map(|(_, member)| member.clone()).collect()
 }
 
-/// A bubble's fill and border, tinted with its speaker's colour `ink`.
-fn bubble_colors(t: &Palette, ink: Color) -> (Color, Color) {
-    (mix(t.surface, ink, 0.05), mix(t.border, ink, 0.18))
+/// Draws a speaker's bubble, tinted with their colour `ink` and lit from
+/// above; the user's (`mine`) stands out more. `appear` fades it in.
+fn draw_bubble(p: &mut Painter, rect: Rect, ink: Color, mine: bool, appear: f32) {
+    let t = p.theme;
+    let (top, bottom, edge) = if mine { (0.17, 0.1, 0.34) } else { (0.085, 0.035, 0.2) };
+    let radius = theme::RADIUS + 5.0;
+    p.gradient(rect, fade(mix(t.surface, ink, top), appear), fade(mix(t.surface, ink, bottom), appear), radius);
+    p.bordered(rect, [0.0; 4], radius, 1.0, fade(mix(t.border, ink, edge), appear));
 }
 
 /// Height of a story reply's `part`, laid out as `doc`: a note's text, a
-/// scene card, or a character's name and bubble beside their portrait.
-fn part_height(part: &Part, doc: &Doc) -> f32 {
+/// scene card, or a character's name and words beside their portrait.
+fn part_height(part: &Part, doc: &Doc, layout: Layout) -> f32 {
     match part {
         Part::Note(_) => doc.height,
         Part::Scene(_) => SCENE_RULE + doc.height + 6.0,
-        Part::Said { .. } => (NAME_H + doc.height + 2.0 * BOX_PAD.1).max(AVATAR),
+        Part::Said { .. } => said_height(doc.height, layout),
     }
+}
+
+/// Height of what someone says, their name included, whose words are
+/// `words` tall.
+fn said_height(words: f32, layout: Layout) -> f32 {
+    let face = if layout == Layout::Novel { MARK } else { AVATAR };
+    (NAME_H + words + 2.0 * padding(layout).1).max(face)
 }
 
 /// Height of `entry`: `edit_h` while it is being edited, otherwise its
@@ -1072,13 +1145,13 @@ fn entry_height(
     width: f32,
     live: bool,
     voice: Voice<'_>,
-    view: ReasoningView,
+    shown: (ReasoningView, Look),
 ) -> f32 {
     if let Some(height) = edit_h {
         return height;
     }
-    let height = entry.measure(p, width, (live, caption), voice, view);
-    if !caption && entry.silent(live, view) {
+    let height = entry.measure(p, width, (live, caption), voice, shown);
+    if !caption && entry.silent(live, shown.0) {
         return 0.0;
     }
     if anchor && entry.boxed() { height + META_H } else { height }

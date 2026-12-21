@@ -52,6 +52,12 @@ pub struct Config {
     /// How far the interface is zoomed, in percent (e.g. `120`),
     /// interpreted by the app; absent means 100.
     pub zoom: Option<String>,
+    /// How stories are laid out and lit (a word per choice), interpreted by
+    /// the app.
+    pub look: Option<String>,
+    /// How many tokens of a story are sent before it is summarised,
+    /// interpreted by the app; absent means its default.
+    pub memory_span: Option<String>,
     /// Lines this build does not understand, kept as they were.
     pub extra: Vec<String>,
 }
@@ -70,6 +76,8 @@ impl std::fmt::Debug for Config {
             .field("utility_model", &self.utility_model)
             .field("window", &self.window)
             .field("zoom", &self.zoom)
+            .field("look", &self.look)
+            .field("memory_span", &self.memory_span)
             .field("extra", &self.extra.len())
             .finish()
     }
@@ -78,7 +86,7 @@ impl std::fmt::Debug for Config {
 /// The keys this build reads; see [`Config`]. `token` and `provider` belonged
 /// to the SereChat sign-in, which is gone: read so they are dropped, never
 /// written.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 14] = [
     "token",
     "provider",
     "base_url",
@@ -91,6 +99,8 @@ const KEYS: [&str; 12] = [
     "utility_model",
     "window",
     "zoom",
+    "look",
+    "memory_span",
 ];
 
 impl Config {
@@ -219,6 +229,8 @@ impl Config {
                 "utility_model" => config.utility_model = Some(value),
                 "window" => config.window = Some(value),
                 "zoom" => config.zoom = Some(value),
+                "look" => config.look = Some(value),
+                "memory_span" => config.memory_span = Some(value),
                 _ => {}
             }
         }
@@ -246,6 +258,8 @@ impl Config {
             ("utility_model", &self.utility_model),
             ("window", &self.window),
             ("zoom", &self.zoom),
+            ("look", &self.look),
+            ("memory_span", &self.memory_span),
         ];
         for (key, value) in fields {
             if let Some(value) = value {

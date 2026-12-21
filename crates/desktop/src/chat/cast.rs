@@ -350,7 +350,7 @@ impl Chat {
         let world = conversation.world.clone();
         let world = world.as_deref().and_then(|w| self.library.get(Kind::World, w));
         let world_name = world.map_or("A deleted world".to_owned(), |w| w.name.clone());
-        let banner = world.and_then(|w| self.library.portrait_path(&w.portrait));
+        let banner = world.map(|w| self.library.world_picture(w));
         // The persona the user plays, for the note that tells it apart.
         let persona_note = player.as_ref().and_then(|player| {
             let personas = self.library.list(Kind::Persona);

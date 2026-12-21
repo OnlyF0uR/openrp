@@ -157,7 +157,7 @@ impl Chat {
                     (title, place) => (title, place.unwrap_or("")),
                 };
                 // Its world's picture, as its face.
-                let picture = world.and_then(|w| self.library.portrait_path(&w.portrait));
+                let picture = world.map(|w| self.library.world_picture(w));
                 portrait(p, picture.as_deref(), (place.unwrap_or(name), ""), face, 8.0);
                 (name, about.to_owned())
             };

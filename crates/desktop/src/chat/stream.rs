@@ -80,8 +80,10 @@ const DEFAULT_WINDOW: u64 = 128_000;
 /// long history is paid for on every turn) and models lose focus well
 /// before their window is full. The summary and the latest turns word for
 /// word carry a story on.
-// ponytail: fixed cap; make it a setting if people want to spend more per reply.
-const MAX_CONTEXT: u64 = 64_000;
+/// The user can pick another (Settings › Models).
+pub const MAX_CONTEXT: u64 = 64_000;
+/// The least a story sends before it is summarised.
+const MIN_SPAN: u64 = 8_000;
 
 /// System instructions of a chat outside any world (from before worlds).
 const PLAIN_CHAT: &str =
@@ -780,10 +782,13 @@ fn context_used(entries: &[Entry]) -> u64 {
         .map_or(0, |e| e.message.usage.total())
 }
 
-/// Context use that triggers compaction for a model with `window` tokens.
-fn compact_limit(window: u64) -> u64 {
+/// Context use that triggers compaction for a model with `window` tokens:
+/// `span`, the user's pick, or [`MAX_CONTEXT`], and never more than three
+/// quarters of the window. A span too small to hold a story's prompt is
+/// raised: it would summarise after every reply.
+fn compact_limit(window: u64, span: Option<u64>) -> u64 {
     let window = if window == 0 { DEFAULT_WINDOW } else { window };
-    (window / 4 * 3).min(MAX_CONTEXT)
+    (window / 4 * 3).min(span.map_or(MAX_CONTEXT, |s| s.max(MIN_SPAN)))
 }
 
 /// Characters of latest turns a summary may keep word for word under a
@@ -876,7 +881,7 @@ impl Chat {
     /// Sends conversation `id`'s next request: a reply, or first a summary
     /// when the conversation outgrew its context budget.
     pub(super) fn request_reply(&mut self, id: u64, actions: &mut Vec<Action>) {
-        let limit = compact_limit(self.context_window(id));
+        let limit = compact_limit(self.context_window(id), self.memory_span);
         let Some(conversation) = self.find(id) else {
             return;
         };
@@ -1006,7 +1011,7 @@ impl Chat {
             let (turn, more) = (CHAT_TURN.replace("{char}", &name.name), CHAT_CONTINUE.replace("{char}", &name.name));
             state = state.map(|s| format!("{}{more}", s.strip_suffix(&turn).unwrap_or(&s)));
         }
-        let budget = keep_budget(compact_limit(self.context_window(id)));
+        let budget = keep_budget(compact_limit(self.context_window(id), self.memory_span));
         // The story's creativity, as a temperature the model takes; a summary keeps the model's own.
         let creativity = self.conversations.iter().find(|c| c.id == id).map(|c| c.direction.creativity);
         let takes = self.models.iter().find(|m| m.id == model).is_none_or(Model::takes_temperature);
@@ -1798,10 +1803,14 @@ mod tests {
     #[test]
     fn compaction_budget() {
         // Three quarters of a small window; never more than the cap.
-        assert_eq!(compact_limit(32_000), 24_000);
-        assert_eq!(compact_limit(0), MAX_CONTEXT, "an unknown window is taken as 128k");
-        assert_eq!(compact_limit(200_000), MAX_CONTEXT);
-        assert_eq!(compact_limit(1_000_000), MAX_CONTEXT);
+        assert_eq!(compact_limit(32_000, None), 24_000);
+        assert_eq!(compact_limit(0, None), MAX_CONTEXT, "an unknown window is taken as 128k");
+        assert_eq!(compact_limit(200_000, None), MAX_CONTEXT);
+        assert_eq!(compact_limit(1_000_000, None), MAX_CONTEXT);
+        // The user's pick, inside the window and never tiny.
+        assert_eq!(compact_limit(1_000_000, Some(u64::MAX)), 750_000);
+        assert_eq!(compact_limit(200_000, Some(16_000)), 16_000);
+        assert_eq!(compact_limit(200_000, Some(1)), MIN_SPAN);
     }
 
     #[test]

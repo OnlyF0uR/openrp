@@ -32,6 +32,7 @@ use crate::image::{self, ImageAtlas, ImageKey};
 use crate::library::Kind;
 use crate::log;
 use crate::login::Login;
+use crate::look::Look;
 use crate::paint::{Painter, Rect};
 use crate::platform;
 use crate::settings::Provider;
@@ -40,6 +41,11 @@ use crate::theme::{Palette, Scheme};
 use crate::titlebar::{self, Command, Grab};
 use crate::ui::{Ui, latin, primary};
 
+/// How long the weather behind a story moves on its own after the last
+/// thing the user did, in seconds; then it rests, and so does the GPU.
+const AMBIENT_SECS: f32 = 60.0;
+/// Time between two frames that only move the weather: 30 a second.
+const AMBIENT_FRAME: Duration = Duration::from_millis(33);
 /// Length of the cross-fade when the colour scheme changes.
 const THEME_FADE_SECS: f32 = 0.25;
 
@@ -190,6 +196,11 @@ pub enum Action {
     SetTheme(Scheme),
     /// Switch and persist how replies show reasoning.
     SetReasoningView(ReasoningView),
+    /// Switch and persist how stories are laid out and lit.
+    SetLook(Look),
+    /// Persist how many tokens of a story are sent before it is
+    /// summarised; `None` for the default.
+    SetMemorySpan(Option<u64>),
     /// Read a session's messages on a worker thread.
     LoadSession {
         /// Conversation waiting for them.
@@ -364,6 +375,16 @@ pub struct App {
     restart: Option<PathBuf>,
     /// When the title bar strip was last pressed, to maximize on a second press.
     title_press: Option<f32>,
+    /// The interface changed since it was last drawn; a frame without it
+    /// only moves the weather.
+    stale: bool,
+    /// The last frame drew weather that moves.
+    living: bool,
+    /// Seconds the weather has been moving for, and when it last did.
+    sky: f32,
+    last_drift: Instant,
+    /// When the user last did something in the window.
+    last_input: Instant,
 }
 
 impl App {
@@ -491,6 +512,11 @@ impl App {
             quit: false,
             restart: None,
             title_press: None,
+            stale: true,
+            living: false,
+            sky: 0.0,
+            last_drift: now,
+            last_input: now,
         };
         app.ui.focused = true;
         if connected {
@@ -511,6 +537,8 @@ impl App {
         let mut chat = Chat::new(self.config.model.clone(), reasoning, sessions);
         chat.set_reasoning_view(ReasoningView::from_key(self.config.reasoning_view.as_deref()));
         chat.set_utility_model(self.config.utility_model.clone());
+        chat.set_look(Look::parse(self.config.look.as_deref()));
+        chat.set_memory_span(self.config.memory_span.as_deref().and_then(|span| span.trim().parse().ok()));
         chat.set_provider(provider(&self.config));
         if unreadable > 0 {
             let stories = if unreadable == 1 { "1 saved story" } else { "Some saved stories" };
@@ -697,6 +725,9 @@ impl App {
     pub fn window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         let scale = self.scale();
         let mut actions = Vec::new();
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.last_input = Instant::now();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
@@ -784,7 +815,7 @@ impl App {
                         self.config.zoom = (zoom != 100).then(|| zoom.to_string());
                         self.save_config();
                     }
-                    self.window.request_redraw();
+                    self.redraw();
                     return;
                 }
                 match &mut self.screen {
@@ -806,7 +837,7 @@ impl App {
             _ => return,
         }
         self.apply(actions);
-        self.window.request_redraw();
+        self.redraw();
     }
 
     /// Applies a result from a worker thread.
@@ -843,7 +874,7 @@ impl App {
                 if chat.stream_end(conversation, stream, result, &mut actions) {
                     self.apply(actions);
                     self.forget_key(Some(REJECTED.to_owned()));
-                    self.window.request_redraw();
+                    self.redraw();
                     return;
                 }
             }
@@ -872,7 +903,7 @@ impl App {
             _ => return,
         }
         self.apply(actions);
-        self.window.request_redraw();
+        self.redraw();
     }
 
     fn apply(&mut self, actions: Vec<Action>) {
@@ -948,6 +979,20 @@ impl App {
                 self.save_config();
             }
             Action::SetTheme(scheme) => self.set_scheme(scheme),
+            Action::SetLook(look) => {
+                self.config.look = Some(look.key());
+                self.save_config();
+                if let Screen::Chat(chat) = &mut self.screen {
+                    chat.set_look(look);
+                }
+            }
+            Action::SetMemorySpan(span) => {
+                self.config.memory_span = span.map(|span| span.to_string());
+                self.save_config();
+                if let Screen::Chat(chat) = &mut self.screen {
+                    chat.set_memory_span(span);
+                }
+            }
             Action::SetReasoningView(view) => {
                 if let Screen::Chat(chat) = &mut self.screen {
                     chat.set_reasoning_view(view);
@@ -1163,6 +1208,34 @@ impl App {
         }
     }
 
+    /// Asks for a frame in which the interface is drawn afresh.
+    fn redraw(&mut self) {
+        self.stale = true;
+        self.window.request_redraw();
+    }
+
+    /// Whether the weather behind the story moves right now: only in the
+    /// window in use, and for [`AMBIENT_SECS`] after the last thing done in it.
+    fn ambient(&self) -> bool {
+        self.ui.focused
+            && self.living
+            && self.last_input.elapsed().as_secs_f32() < AMBIENT_SECS
+            && self.window.is_minimized() != Some(true)
+    }
+
+    /// Moves the weather's clock on to `now`; it slows to a stop before
+    /// it rests, so nothing freezes mid-fall.
+    fn drift(&mut self, now: Instant) {
+        let dt = (now - self.last_drift).as_secs_f32().min(0.1);
+        self.last_drift = now;
+        if self.ambient() {
+            let left = AMBIENT_SECS - self.last_input.elapsed().as_secs_f32();
+            // From a full turn of its patterns back to the start: a clock
+            // that runs for days loses the precision to move smoothly.
+            self.sky = (self.sky + dt * (left / 6.0).clamp(0.0, 1.0)) % 3600.0;
+        }
+    }
+
     /// Builds and presents one frame.
     fn frame(&mut self) {
         if self.renderer.is_lost() {
@@ -1170,6 +1243,17 @@ impl App {
         }
         self.tick();
         let now = Instant::now();
+        self.drift(now);
+        if !std::mem::take(&mut self.stale) && self.living {
+            // Only the weather moved: the last frame again, a little later.
+            crate::paint::set_weather_clock(&mut self.instances, self.sky);
+            let (scale, bg) = (self.scale(), self.palette.bg);
+            let uploads = (&mut self.atlas.uploads, &mut self.images.uploads);
+            if self.renderer.render(&self.instances, uploads.0, uploads.1, scale, bg) == Frame::Retry {
+                self.redraw();
+            }
+            return;
+        }
         let dt = (now - self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
         self.ui.begin(dt, (now - self.start).as_secs_f32());
@@ -1204,6 +1288,7 @@ impl App {
                 view,
                 &self.palette,
             );
+            painter.clock = self.sky;
             match &mut self.screen {
                 Screen::Login(login) => login.draw(&mut painter, &mut self.ui, view, &mut actions),
                 Screen::Chat(chat) => chat.draw(&mut painter, &mut self.ui, view, self.scheme, &mut actions),
@@ -1232,9 +1317,10 @@ impl App {
             self.palette.bg,
         );
         self.ui.end();
+        self.living = crate::paint::set_weather_clock(&mut self.instances, self.sky);
         if drawn == Frame::Retry {
             // The surface was set up again: draw this frame onto it.
-            self.window.request_redraw();
+            self.redraw();
         }
         if !self.shown {
             self.shown = true;
@@ -1245,7 +1331,7 @@ impl App {
             self.window.set_visible(true);
             // Some platforms refuse to present to a hidden surface; draw
             // again now that the window is visible.
-            self.window.request_redraw();
+            self.redraw();
         }
         if self.cursor != self.ui.cursor {
             self.cursor = self.ui.cursor;
@@ -1280,7 +1366,7 @@ impl App {
             });
         }
         if self.ui.animating || busy {
-            self.window.request_redraw();
+            self.redraw();
         }
     }
 
@@ -1297,17 +1383,30 @@ impl App {
             Screen::Chat(chat) => chat.next_deadline(),
             Screen::Login(_) => None,
         };
-        match blink.into_iter().chain(chat).chain(self.models_retry).chain(self.gpu_retry).min() {
+        let sky = self.ambient().then(|| self.last_drift + AMBIENT_FRAME);
+        match blink.into_iter().chain(chat).chain(self.models_retry).chain(self.gpu_retry).chain(sky).min() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         }
     }
 
     /// A timer fired: runs the chat's due work, even while the window is
-    /// hidden and gets no frames, and redraws for the caret.
+    /// hidden and gets no frames, and redraws: for the caret, or only the
+    /// weather when nothing else was due.
     pub fn wake(&mut self) {
+        let now = Instant::now();
+        let blink = self.ui.focused && now >= self.last_frame + Duration::from_secs_f32(self.ui.next_blink().max(0.01));
+        let chat = match &self.screen {
+            Screen::Chat(chat) => chat.next_deadline(),
+            Screen::Login(_) => None,
+        };
+        let due = blink || chat.into_iter().chain(self.models_retry).chain(self.gpu_retry).any(|at| at <= now);
         self.tick();
-        self.window.request_redraw();
+        if due || !self.ambient() {
+            self.redraw();
+        } else {
+            self.window.request_redraw();
+        }
     }
 
     /// Sends due retries and drops silent streams.
