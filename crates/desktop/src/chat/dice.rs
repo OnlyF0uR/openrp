@@ -38,7 +38,9 @@ impl Dice {
             None => (rest, 0),
         };
         let sides = if sides == "%" { 100 } else { sides.parse().ok()? };
-        let sensible = (1..=MAX_DICE).contains(&count) && (2..=MAX_SIDES).contains(&sides) && bonus.abs() <= MAX_BONUS;
+        let sensible = (1..=MAX_DICE).contains(&count)
+            && (2..=MAX_SIDES).contains(&sides)
+            && (-MAX_BONUS..=MAX_BONUS).contains(&bonus);
         sensible.then_some(Self { count, sides, bonus })
     }
 

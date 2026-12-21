@@ -43,6 +43,20 @@ pub struct ImageKey {
     pub h: u32,
 }
 
+/// The size a picture wanted `side` pixels wide (or tall) is painted at: the
+/// next of a few steps, no more than about a tenth larger. Small ones, whose
+/// size only the zoom changes, are painted as asked.
+#[must_use]
+pub fn step_up(side: u32) -> u32 {
+    let step = match side {
+        0..=160 => 1,
+        161..=320 => 16,
+        321..=640 => 32,
+        _ => 64,
+    };
+    side.next_multiple_of(step)
+}
+
 /// What [`ImageAtlas::lookup`] found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lookup {

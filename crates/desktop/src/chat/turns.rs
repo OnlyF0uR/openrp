@@ -101,6 +101,17 @@ impl Conversation {
         }
     }
 
+    /// Undoes, in reverse, what the memory reviews that read up to a prompt
+    /// in `range` did, so what is left is reviewed again. Only a branch
+    /// does: a regenerated turn keeps what the turns before it taught.
+    fn unlearn(&mut self, range: Range<usize>) {
+        let Self { entries, memories, reviewed, .. } = self;
+        for review in entries[range].iter().rev().filter_map(|e| e.message.review.as_ref()) {
+            review.undo(memories);
+            *reviewed = review.before.min(*reviewed);
+        }
+    }
+
     /// Entries in `range` are about to go: a summary after them that keeps
     /// some of them word for word keeps fewer, and a prompt among them the
     /// memory reviews read counts no more.
@@ -373,6 +384,7 @@ impl Chat {
         let conversation = self.current();
         let later = end..conversation.entries.len();
         if !later.is_empty() {
+            conversation.unlearn(later.clone());
             conversation.rewind(later.clone());
             conversation.forget(&later);
             conversation.entries.truncate(end);
@@ -511,6 +523,38 @@ mod tests {
             Completion { tool_calls: vec![call], usage: openrp_core::Usage::new(10, 5), ..Completion::default() };
         chat.stream_event(job.conversation, job.stream, StreamEvent::Completed(completion));
         chat.stream_end(job.conversation, job.stream, Ok(true), &mut Vec::new());
+    }
+
+    #[test]
+    fn a_branch_knows_only_what_was_known_then() {
+        let mut chat = story();
+        chat.current().memories = vec!["Rue is alone.".into(), "The lake is safe.".into()];
+        answer(&mut chat, "Hello.", RUE);
+        let from = chat.current;
+        answer(&mut chat, "Bye.", LEAVES);
+        // A review read both turns: it forgets a memory and learns another.
+        let mut actions = Vec::new();
+        chat.review_memories(from, true, &mut actions);
+        let Some(Action::ReviewMemories(job)) = actions.pop() else { panic!("no review") };
+        let call = ToolCall {
+            call_id: "m".into(),
+            name: super::super::tools::REMEMBER.into(),
+            arguments: r#"{"forget":[1],"memories":["Rue left."]}"#.into(),
+            extra: String::new(),
+        };
+        chat.memories_reviewed(from, job.request, Ok((Some(call), openrp_core::Usage::default())), &mut Vec::new());
+        assert_eq!(chat.current().memories, ["The lake is safe.", "Rue left."]);
+
+        chat.branch(0, &mut Vec::new());
+        assert_ne!(chat.current, from, "the copy is open");
+        let copy = chat.current();
+        assert_eq!((copy.entries.len(), copy.scene.as_str(), copy.reviewed), (2, "The woods.", 0));
+        assert_eq!(copy.memories, ["Rue is alone.", "The lake is safe."]);
+        assert!(copy.cast[0].present, "she has not left yet");
+        // The story it came from keeps it all.
+        let story = chat.find(from).expect("still there");
+        assert_eq!((story.entries.len(), story.memories.len(), story.reviewed), (4, 2, 2));
+        assert!(!story.cast[0].present);
     }
 
     #[test]

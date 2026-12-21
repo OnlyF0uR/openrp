@@ -92,7 +92,13 @@ fn body(request: &ResponseRequest<'_>, (google, openrouter): (bool, bool)) -> Va
         body["tools"] = tools.into();
     }
     if let Some(choice) = request.tool_choice {
+        // Claude refuses to be made to call a tool while it thinks, there as
+        // on its own API (see `messages.rs`).
+        let thinks = openrouter
+            && request.model.contains("anthropic/")
+            && request.reasoning.is_some_and(|effort| effort != "none");
         body["tool_choice"] = match choice {
+            ToolChoice::Required | ToolChoice::Function(_) if thinks => "auto".into(),
             ToolChoice::None => "none".into(),
             ToolChoice::Required => "required".into(),
             ToolChoice::Function(name) => json!({ "type": "function", "function": { "name": name } }),
@@ -350,6 +356,13 @@ mod tests {
         assert_eq!(sent["messages"][3]["content"][0]["cache_control"], json!({ "type": "ephemeral" }));
         assert_eq!(sent["messages"][5]["content"], "three, and the notes", "what changes is not cached");
         assert_eq!((&sent["reasoning"]["effort"], sent.get("reasoning_effort")), (&json!("high"), None));
+        // It is never made to call a tool while it thinks; others may be.
+        let forced = ResponseRequest { tool_choice: Some(ToolChoice::Required), ..request };
+        assert_eq!(body(&forced, (false, true))["tool_choice"], "auto");
+        let calm = ResponseRequest { reasoning: None, ..forced };
+        assert_eq!(body(&calm, (false, true))["tool_choice"], "required");
+        let gemini = ResponseRequest { model: "google/gemini", ..forced };
+        assert_eq!(body(&gemini, (false, true))["tool_choice"], "required");
         // Other models cache by themselves, and other providers know no breakpoints.
         let other = body(&ResponseRequest { model: "google/gemini", ..request }, (false, true));
         assert_eq!(other["messages"][0]["content"], "rules");

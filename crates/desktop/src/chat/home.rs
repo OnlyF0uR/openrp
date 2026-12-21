@@ -189,7 +189,13 @@ impl Chat {
                 self.show(Page::Library(kind));
                 self.library.new_form(kind);
             }
-            Some(Click::Begin(pick)) => actions.push(Action::AddStarter(pick)),
+            Some(Click::Begin(pick)) => {
+                // One at a time: another is being painted already.
+                if self.starting.is_none() {
+                    self.starting = Some(starter(pick).0);
+                    actions.push(Action::AddStarter(pick));
+                }
+            }
             Some(Click::Import) => {
                 self.show(Page::Library(Kind::Character));
                 actions.push(Action::ImportCards);
@@ -335,6 +341,7 @@ impl Chat {
             }
             Tile::Starter(pick) => {
                 let (name, line, color, path) = starter(*pick);
+                let line = if self.starting == Some(name) { "Getting ready…" } else { line };
                 portrait(p, Some(&path), (name, color), card, radius);
                 shade(p, card, BAND + 64.0, radius);
                 let mut line = p.layout(line, theme::TINY, Some(card.w - 20.0));

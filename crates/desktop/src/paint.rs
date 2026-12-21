@@ -153,6 +153,9 @@ impl<'a> Painter<'a> {
         // The size alone decides the key: scrolling must not re-decode.
         let (width, height) = ((rect.w * s).round(), (rect.h * s).round());
         let (w, h) = crate::image::thumb_size(width, height);
+        if crate::scenery::is_painted(path) {
+            return self.painted(path, Rect::new(left / s, top / s, width / s, height / s), radius, (w, h));
+        }
         let key = ImageKey { path: path.to_owned(), w, h };
         let lookup = self.images.lookup(&key);
         if let Lookup::Ready(uv) = lookup {
@@ -168,6 +171,25 @@ impl<'a> Painter<'a> {
                 [radius, 0.0, 0.0, KIND_IMAGE],
                 uv,
             );
+        }
+        lookup
+    }
+
+    /// Draws a picture the app paints, wanted at `(w, h)` pixels, over
+    /// `rect`. Painting is slow, and a tile that follows the window's width
+    /// asks for a new size each frame it is dragged: sizes come in steps,
+    /// and the middle of the next one up is drawn a little smaller.
+    fn painted(&mut self, path: &str, rect: Rect, radius: f32, (w, h): (u32, u32)) -> Lookup {
+        let (tw, th) = (crate::image::step_up(w), crate::image::step_up(h));
+        let key = ImageKey { path: path.to_owned(), w: tw, h: th };
+        let lookup = self.images.lookup(&key);
+        if let Lookup::Ready(uv) = lookup {
+            // The largest part of it with the proportions asked for.
+            let (tw, th) = (tw as f32, th as f32);
+            let part = (tw / w.max(1) as f32).min(th / h.max(1) as f32);
+            let (cw, ch) = (w as f32 * part, h as f32 * part);
+            let uv = [uv[0] + (tw - cw) * 0.5 + 0.5, uv[1] + (th - ch) * 0.5 + 0.5, cw - 1.0, ch - 1.0];
+            self.push(rect, [1.0; 4], [1.0; 4], [radius, 0.0, 0.0, KIND_IMAGE], uv);
         }
         lookup
     }

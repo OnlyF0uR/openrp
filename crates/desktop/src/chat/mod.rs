@@ -73,8 +73,14 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-5.5";
 const TITLE_CHARS: usize = 80;
 
 /// The title a story gets from its first prompt, `text`: named by what is
-/// said, not by an out-of-character instruction.
+/// said, not by an out-of-character instruction. One the Steer menu sent
+/// names nothing: the next prompt will.
 fn title_of(text: &str) -> String {
+    if steer::is_nudge(text) {
+        return String::new();
+    }
+    // What the dice showed is set in bold.
+    let text = &text.replace("**", "");
     let said = tools::spoken(text);
     let said = if said.is_empty() { tools::instructions(text) } else { said };
     said.lines().next().unwrap_or_default().chars().take(TITLE_CHARS).collect()
@@ -794,6 +800,11 @@ pub struct Chat {
     /// The library character Play was pressed for, to cast in the world
     /// picked from [`Menu::PlayIn`].
     play_character: String,
+    /// The weather a chat's latest words tell of, with the message (and its
+    /// length) they were read at.
+    told_weather: std::cell::RefCell<((u64, usize), Option<Weather>)>,
+    /// The starter picked on Home, by name, while its portraits are painted.
+    starting: Option<&'static str>,
     /// The AI writing the user's next message into the composer.
     impersonation: Option<impersonate::Impersonation>,
     /// What the user could do next, as the AI last suggested it.
@@ -867,6 +878,8 @@ impl Chat {
             menu_follow: false,
             menu_seen: None,
             play_character: String::new(),
+            told_weather: std::cell::RefCell::default(),
+            starting: None,
             impersonation: None,
             ideas: None,
             context: None,
@@ -1937,6 +1950,10 @@ impl Chat {
         // memories) covers the whole window, as the settings do; a new
         // story's form is the page itself.
         let dialog = self.page == Page::Chat && self.character_form.is_some() && !self.current().needs_player();
+        if self.menu != Some(Menu::Context) {
+            // Measured anew each time it opens.
+            self.context = None;
+        }
         // What the dialog's own controls may not take: an open menu or notice.
         let beneath = if modal {
             Some(view)
@@ -2124,9 +2141,16 @@ impl Chat {
             p.set_clip(inner);
         }
         let weather = Weather::of(&conversation.scene).or_else(|| {
-            // A chat has no scene of its own: its latest words set it.
-            let latest = conversation.entries.iter().rev().filter(|e| e.message.is_reply()).take(3);
-            latest.filter(|_| conversation.is_chat()).find_map(|e| Weather::of(&e.message.content))
+            // A chat has no scene of its own: its latest words set it. They
+            // are read once, not once per frame.
+            let last = conversation.entries.last().filter(|_| conversation.is_chat())?;
+            let key = (last.id, last.message.content.len());
+            let mut told = self.told_weather.borrow_mut();
+            if told.0 != key {
+                let latest = conversation.entries.iter().rev().filter(|e| e.message.is_reply()).take(3);
+                *told = (key, latest.into_iter().find_map(|e| Weather::of(&e.message.content)));
+            }
+            told.1
         });
         if let Some(weather) = weather {
             let living = self.look.atmosphere == Atmosphere::Living;

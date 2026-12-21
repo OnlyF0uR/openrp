@@ -879,11 +879,12 @@ fn context_used(entries: &[Entry]) -> u64 {
 
 /// Context use that triggers compaction for a model with `window` tokens:
 /// `span`, the user's pick, or [`MAX_CONTEXT`], and never more than three
-/// quarters of the window. A span too small to hold a story's prompt is
-/// raised: it would summarise after every reply.
-fn compact_limit(window: u64, span: Option<u64>) -> u64 {
+/// quarters of the window. A span too small for what is `fixed` in every
+/// request (the prompt and the notes) and the turns a summary keeps is
+/// raised: it would summarise before every reply.
+fn compact_limit(window: u64, span: Option<u64>, fixed: u64) -> u64 {
     let window = if window == 0 { DEFAULT_WINDOW } else { window };
-    (window / 4 * 3).min(span.map_or(MAX_CONTEXT, |s| s.max(MIN_SPAN)))
+    (window / 4 * 3).min(span.unwrap_or(MAX_CONTEXT).max(fixed / 2 * 3 + MIN_SPAN))
 }
 
 /// Characters of latest turns a summary may keep word for word under a
@@ -975,7 +976,7 @@ impl Chat {
 
     /// Tokens at which story `id` is summarised (see [`compact_limit`]).
     pub(super) fn summary_limit(&self, id: u64) -> u64 {
-        compact_limit(self.context_window(id), self.memory_span)
+        compact_limit(self.context_window(id), self.memory_span, self.fixed_tokens(id))
     }
 
     /// Sends conversation `id`'s next request: a reply, or first a summary
@@ -1076,7 +1077,15 @@ impl Chat {
         let conversation = &mut self.conversations[index];
         conversation.carried_cost += cost;
         if let Some(call) = call.filter(|c| c.name == tools::REMEMBER) {
+            let before = conversation.memories.clone();
             tools::revise(&call, &review.memories, &mut conversation.memories);
+            // Kept with the last prompt it read, for a branch from before it.
+            let read = conversation.reviewed;
+            let last = conversation.entries.iter_mut().filter(|e| e.message.is_prompt()).take(read).last();
+            if let Some(last) = last.filter(|_| before != conversation.memories) {
+                last.message.review =
+                    Some(openrp_core::Review::between(&before, &conversation.memories, review.before));
+            }
         }
         if conversation.load == Load::Loaded {
             actions.push(Action::SaveSession(conversation.to_session()));
@@ -1946,14 +1955,17 @@ mod tests {
     #[test]
     fn compaction_budget() {
         // Three quarters of a small window; never more than the cap.
-        assert_eq!(compact_limit(32_000, None), 24_000);
-        assert_eq!(compact_limit(0, None), MAX_CONTEXT, "an unknown window is taken as 128k");
-        assert_eq!(compact_limit(200_000, None), MAX_CONTEXT);
-        assert_eq!(compact_limit(1_000_000, None), MAX_CONTEXT);
+        assert_eq!(compact_limit(32_000, None, 0), 24_000);
+        assert_eq!(compact_limit(0, None, 0), MAX_CONTEXT, "an unknown window is taken as 128k");
+        assert_eq!(compact_limit(200_000, None, 0), MAX_CONTEXT);
+        assert_eq!(compact_limit(1_000_000, None, 0), MAX_CONTEXT);
         // The user's pick, inside the window and never tiny.
-        assert_eq!(compact_limit(1_000_000, Some(u64::MAX)), 750_000);
-        assert_eq!(compact_limit(200_000, Some(16_000)), 16_000);
-        assert_eq!(compact_limit(200_000, Some(1)), MIN_SPAN);
+        assert_eq!(compact_limit(1_000_000, Some(u64::MAX), 0), 750_000);
+        assert_eq!(compact_limit(200_000, Some(16_000), 0), 16_000);
+        assert_eq!(compact_limit(200_000, Some(1), 0), MIN_SPAN);
+        // Raised over a prompt that would fill it by itself.
+        assert_eq!(compact_limit(200_000, Some(16_000), 14_000), 21_000 + MIN_SPAN);
+        assert_eq!(compact_limit(32_000, Some(16_000), 60_000), 24_000);
     }
 
     #[test]

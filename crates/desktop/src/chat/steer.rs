@@ -36,8 +36,8 @@ const IDEA_LIMIT: usize = 240;
 pub(super) struct Ideas {
     /// The conversation they are for.
     pub conversation: u64,
-    /// How many messages it had: once there are more, the moment is gone.
-    pub entries: usize,
+    /// Its last message: once another is, the moment is gone.
+    pub after: Option<u64>,
     /// One each, as the user would write it.
     pub lines: Vec<String>,
 }
@@ -63,6 +63,16 @@ fn nudge(command: Command) -> Option<&'static str> {
              people in it."
         }
         _ => return None,
+    })
+}
+
+/// Whether the message `text` is an instruction the Steer menu sent, not
+/// the user's own words: it names nobody, nor the story.
+pub(super) fn is_nudge(text: &str) -> bool {
+    let Some(told) = text.strip_prefix("/ooc ") else { return false };
+    STEPS.into_iter().filter_map(nudge).any(|nudge| match nudge.split_once("{user}") {
+        Some((head, _)) => told.starts_with(head),
+        None => told == nudge,
     })
 }
 
@@ -118,16 +128,32 @@ impl Chat {
 
     /// Puts a roll of the dice at the end of what is typed.
     pub(super) fn type_roll(&mut self) {
-        let gap = if self.composer.text().trim().is_empty() { "" } else { "\n" };
-        self.composer.set_cursor(self.composer.text().len(), false);
-        self.composer.insert(&format!("{gap}/roll d20 "));
+        // Out of character it would be an instruction, and roll nothing: it
+        // goes before what is, or takes its place when nothing is yet.
+        let end = self.composer.text().len();
+        let at = self.composer.mark().unwrap_or(end);
+        let told = !self.composer.text()[at..].trim().is_empty();
+        if !told {
+            self.composer.set_mark(None);
+        }
+        let gap = if self.composer.text()[..at].trim().is_empty() { "" } else { "\n" };
+        let roll = format!("{gap}/roll d20 ");
+        self.composer.set_cursor(at, false);
+        self.composer.insert(&roll);
+        if told {
+            let cursor = self.composer.cursor();
+            self.composer.insert("\n");
+            self.composer.set_mark(Some(self.composer.cursor()));
+            self.composer.set_cursor(cursor, false);
+        }
     }
 
     /// The ideas for the open conversation, while they are still for the
     /// moment it is at.
     pub(super) fn ideas(&self) -> Option<&Ideas> {
         let conversation = self.open_conversation()?;
-        let fits = |i: &&Ideas| i.conversation == conversation.id && i.entries == conversation.entries.len();
+        let fits =
+            |i: &&Ideas| i.conversation == conversation.id && i.after == conversation.entries.last().map(|e| e.id);
         self.ideas.as_ref().filter(fits).filter(|_| !conversation.busy())
     }
 
@@ -227,6 +253,38 @@ mod tests {
         assert_eq!(read_ideas("*I nod.*\n3 coins, I say."), ["*I nod.*", "3 coins, I say."]);
         assert_eq!(read_ideas("“Go,” I say. “Now.”"), ["“Go,” I say. “Now.”"]);
         assert!(read_ideas("").is_empty() && read_ideas(&"x".repeat(900)).is_empty());
+    }
+
+    #[test]
+    fn what_a_step_sends_is_nobodys_name_nor_the_storys() {
+        for told in STEPS.into_iter().filter_map(nudge) {
+            let sent = format!("/ooc {}", told.replace("{user}", "Gale"));
+            assert!(is_nudge(&sent), "{sent}");
+            assert!(crate::chat::title_of(&sent).is_empty());
+        }
+        assert!(!is_nudge("/ooc Bring in Cato.") && !is_nudge("Carry on without me."));
+        assert_eq!(crate::chat::title_of("🎲 **7** · d20 to climb"), "🎲 7 · d20 to climb");
+    }
+
+    #[test]
+    fn a_roll_is_typed_in_character() {
+        let mut chat = Chat::new(None, crate::chat::Reasoning::Auto, Vec::new());
+        chat.type_roll();
+        assert_eq!(chat.composer.text(), "/roll d20 ");
+        // OOC left on, with nothing said yet: the roll turns it off.
+        chat.composer.take();
+        chat.composer.set_mark(Some(0));
+        chat.type_roll();
+        assert_eq!((chat.composer.text(), chat.composer.mark()), ("/roll d20 ", None));
+        // With an instruction after it, it goes before that.
+        chat.composer.take();
+        chat.composer.insert("I leap.");
+        chat.composer.set_mark(Some(7));
+        chat.composer.insert(" Be kind.");
+        chat.type_roll();
+        assert_eq!(chat.composer.text(), "I leap.\n/roll d20 \n Be kind.");
+        let mark = chat.composer.mark().expect("still marked");
+        assert_eq!(&chat.composer.text()[mark..], " Be kind.");
     }
 
     #[test]

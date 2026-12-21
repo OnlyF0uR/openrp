@@ -474,6 +474,44 @@ pub struct StoredMessage {
     /// regenerating it can undo that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<StoryChange>,
+    /// For the last prompt a memory review read: what the review changed,
+    /// so a story branched off before it can undo that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+}
+
+/// What a memory review changed: see [`StoredMessage::review`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Review {
+    /// Memories it added.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+    /// Memories it dropped, as outdated or merged into others.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+    /// How many prompts reviews had read before it ([`Session::reviewed`]).
+    #[serde(skip_serializing_if = "is_default")]
+    pub before: usize,
+}
+
+impl Review {
+    /// What a review made of the memories `before` it, `after` it, when
+    /// `read` prompts had been read before.
+    #[must_use]
+    pub fn between(before: &[String], after: &[String], read: usize) -> Self {
+        let only = |these: &[String], those: &[String]| these.iter().filter(|m| !those.contains(m)).cloned().collect();
+        Self { added: only(after, before), dropped: only(before, after), before: read }
+    }
+
+    /// Takes back out of `memories` what it added, and puts back what it
+    /// dropped. What the user edited since stays.
+    pub fn undo(&self, memories: &mut Vec<String>) {
+        memories.retain(|m| !self.added.contains(m));
+        let missing: Vec<String> = self.dropped.iter().filter(|m| !memories.contains(m)).cloned().collect();
+        // Older than what is left, so first.
+        memories.splice(0..0, missing);
+    }
 }
 
 /// What a reply changed in its story: each cast member it touched, as they
@@ -633,6 +671,7 @@ impl StoredMessage {
             swipes: Vec::new(),
             swipe: 0,
             change: None,
+            review: None,
         }
     }
 

@@ -35,7 +35,7 @@ pub use error::{Error, Result};
 pub use library::{Character, Library, LoreEntry, Persona, Portraits, World};
 pub use responses::{Completion, InputItem, ResponseRequest, Role, StreamEvent, ToolCall, ToolChoice, ToolSpec, Usage};
 pub use session::{
-    CastMember, Creativity, Direction, Length, Mode, Pace, Partner, Player, SearchHit, Session, SessionStore,
+    CastMember, Creativity, Direction, Length, Mode, Pace, Partner, Player, Review, SearchHit, Session, SessionStore,
     SessionSummary, StoredMessage, StoryChange, ToolResult, faces, new_id, preview, rename, unix_now,
 };
 pub use story::{STORY_EXTENSION, Story, read_story, write_story};

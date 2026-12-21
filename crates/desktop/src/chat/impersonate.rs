@@ -199,8 +199,8 @@ impl Chat {
             if lines.is_empty() {
                 self.notify("The model had no ideas. Try again, or pick another model.".to_owned(), false);
             } else if let Some(conversation) = self.find(impersonation.conversation) {
-                let entries = conversation.entries.len();
-                self.ideas = Some(super::steer::Ideas { conversation: impersonation.conversation, entries, lines });
+                let after = conversation.entries.last().map(|e| e.id);
+                self.ideas = Some(super::steer::Ideas { conversation: impersonation.conversation, after, lines });
             }
             return false;
         }
