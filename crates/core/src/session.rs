@@ -148,6 +148,10 @@ pub struct Session {
     pub created: u64,
     /// Last activity, seconds since the Unix epoch.
     pub updated: u64,
+    /// Pinned by the user: listed above the others, and kept when the
+    /// unpinned ones are deleted.
+    #[serde(skip_serializing_if = "is_default")]
+    pub pinned: bool,
     /// A story told by a cast, or a chat with one character.
     #[serde(skip_serializing_if = "is_default")]
     pub mode: Mode,
@@ -321,6 +325,7 @@ impl Session {
             title: self.title.clone(),
             created: self.created,
             updated: self.updated,
+            pinned: self.pinned,
             mode: self.mode,
             world: self.world.clone(),
             partner: self.partner().map(|m| Partner {
@@ -349,6 +354,9 @@ pub struct SessionSummary {
     pub created: u64,
     /// Last activity, seconds since the Unix epoch.
     pub updated: u64,
+    /// Pinned by the user.
+    #[serde(skip_serializing_if = "is_default")]
+    pub pinned: bool,
     /// A story, or a chat with one character.
     #[serde(skip_serializing_if = "is_default")]
     pub mode: Mode,
@@ -833,19 +841,47 @@ impl SessionStore {
         Ok(hits)
     }
 
-    /// Deletes a session's file and its index entry; deleting a missing
-    /// session succeeds.
+    /// Pins or unpins session `id` in its file and the index, leaving
+    /// when it was last active as it was.
+    ///
+    /// # Errors
+    /// An invalid id, a missing or unreadable file, [`Error::Newer`] for a
+    /// session a newer version saved (never saved over), or any I/O failure.
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
+        let mut session = self.load(id)?;
+        if session.pinned == pinned {
+            return Ok(());
+        }
+        session.pinned = pinned;
+        self.save(&session)
+    }
+
+    /// Deletes sessions' files and their index entries, writing the index
+    /// once; deleting a missing session succeeds. Every file is tried: the
+    /// first failure is returned once the rest are gone.
     ///
     /// # Errors
     /// An invalid id or any I/O failure other than "not found".
-    pub fn delete(&mut self, id: &str) -> Result<()> {
-        match fs::remove_file(self.path(id)?) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
+    pub fn delete(&mut self, ids: &[String]) -> Result<()> {
+        let mut failed = None;
+        let mut gone = HashSet::new();
+        for id in ids {
+            match self.path(id).and_then(|path| match fs::remove_file(path) {
+                Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            }) {
+                Ok(()) => {
+                    gone.insert(id.as_str());
+                }
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
         }
         self.ensure_indexed()?;
-        self.index.retain(|s| s.id != id);
-        self.write_index()
+        self.index.retain(|s| !gone.contains(s.id.as_str()));
+        self.write_index()?;
+        failed.map_or(Ok(()), Err)
     }
 
     /// Loads the index before the first change, so writing it back never
@@ -1008,11 +1044,23 @@ mod tests {
         assert_eq!(listed[0].tokens, 15);
         assert_eq!(store.load("b2").unwrap(), new);
 
-        store.delete("a1").unwrap();
-        store.delete("a1").unwrap();
+        // Pinning is no activity: the order and the time stay.
+        store.set_pinned("a1", true).unwrap();
+        let listed = SessionStore::at(dir.clone()).list().unwrap().0;
+        assert!(listed[1].pinned && listed[1].updated == 1 && !listed[0].pinned);
+        assert!(store.load("a1").unwrap().pinned);
+        store.set_pinned("a1", false).unwrap();
+        assert!(!store.load("a1").unwrap().pinned);
+
+        // A bad id fails, but the others still go, with one index write.
+        let doomed = ["a1".to_owned(), "..".to_owned(), "a1".to_owned()];
+        assert!(store.delete(&doomed).is_err());
         assert_eq!(SessionStore::at(dir.clone()).list().unwrap().0, [new.summary()]);
+        store.delete(&["a1".to_owned()]).unwrap();
         assert!(store.save(&Session { id: "../evil".into(), ..Session::default() }).is_err());
-        assert!(store.delete("..").is_err());
+        assert!(store.set_pinned("gone", true).is_err());
+        store.delete(&["b2".to_owned()]).unwrap();
+        assert!(SessionStore::at(dir.clone()).list().unwrap().0.is_empty());
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

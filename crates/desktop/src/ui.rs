@@ -254,6 +254,10 @@ pub mod icon {
     pub const BADGE_CHECK: char = '\u{e241}';
     /// A scroll with lines (`scroll-text`): release notes.
     pub const SCROLL: char = '\u{e45f}';
+    /// A pushpin (`pin`): a story kept at the top.
+    pub const PIN: char = '\u{e259}';
+    /// A box with a lid (`archive`): the stories kept on this device.
+    pub const ARCHIVE: char = '\u{e041}';
 }
 
 /// A square ghost button showing `glyph`, faint until hovered. Returns

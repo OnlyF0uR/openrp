@@ -199,8 +199,10 @@ pub enum Action {
     },
     /// Write a session to disk.
     SaveSession(Session),
-    /// Delete a session file by id.
-    DeleteSession(String),
+    /// Delete session files by id.
+    DeleteSessions(Vec<String>),
+    /// Pin (`true`) or unpin a session, by id.
+    PinSession(String, bool),
     /// Search every session's messages.
     Search {
         /// Text to find.
@@ -962,7 +964,8 @@ impl App {
                 }
             }
             Action::SaveSession(session) => self.writer.send(Job::SaveSession(session)),
-            Action::DeleteSession(id) => self.writer.send(Job::DeleteSession(id)),
+            Action::DeleteSessions(ids) => self.writer.send(Job::DeleteSessions(ids)),
+            Action::PinSession(id, pinned) => self.writer.send(Job::PinSession(id, pinned)),
             Action::Search { query, generation } => {
                 if let Some(store) = self.reader() {
                     self.spawn(move |_, _| WorkerEvent::SearchResults {
@@ -1401,7 +1404,8 @@ struct Store {
 /// A file write for the [`Writer`] thread.
 enum Job {
     SaveSession(Session),
-    DeleteSession(String),
+    DeleteSessions(Vec<String>),
+    PinSession(String, bool),
     SaveConfig(Config),
     SaveWorld(Library, World),
     SaveCharacter(Library, Character),
@@ -1422,8 +1426,11 @@ impl Job {
     fn run(self, store: Option<&mut SessionStore>, report: &dyn Fn(String)) {
         let result = match (self, store) {
             (Self::SaveSession(session), Some(store)) => store.save(&session).map_err(|e| ("save the story", e)),
-            (Self::DeleteSession(id), Some(store)) => store.delete(&id).map_err(|e| ("delete the story", e)),
-            (Self::SaveSession(_) | Self::DeleteSession(_), None) => Ok(()),
+            (Self::DeleteSessions(ids), Some(store)) => store.delete(&ids).map_err(|e| ("delete the story", e)),
+            (Self::PinSession(id, pinned), Some(store)) => {
+                store.set_pinned(&id, pinned).map_err(|e| ("pin the story", e))
+            }
+            (Self::SaveSession(_) | Self::DeleteSessions(_) | Self::PinSession(..), None) => Ok(()),
             (Self::SaveConfig(config), _) => config.save().map_err(|e| ("save the settings", e)),
             (Self::SaveWorld(library, world), _) => library.save(&world.id, &world).map_err(|e| ("save the world", e)),
             (Self::SaveCharacter(library, character), _) => {
@@ -1763,10 +1770,11 @@ mod tests {
         let mut writer = Writer::start(Some(dir.clone()), move |text| seen.lock().unwrap().push(text));
         writer.send(Job::SaveSession(session("a", 1)));
         writer.send(Job::SaveSession(session("b", 2)));
-        writer.send(Job::DeleteSession("a".into()));
+        writer.send(Job::PinSession("b".into(), true));
+        writer.send(Job::DeleteSessions(vec!["a".into()]));
         // Listing waits for the writes queued before it.
-        let ids: Vec<String> = writer.list_sessions().0.into_iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["b"]);
+        let listed = writer.list_sessions().0;
+        assert_eq!(listed.iter().map(|s| (s.id.as_str(), s.pinned)).collect::<Vec<_>>(), [("b", true)]);
         // A write that fails is reported.
         writer.send(Job::SaveSession(session("../bad", 4)));
         assert_eq!(writer.list_sessions().1, 0);

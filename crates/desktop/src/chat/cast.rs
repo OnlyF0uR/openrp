@@ -1003,7 +1003,7 @@ mod tests {
 
         let mut actions = Vec::new();
         chat.delete_world_stories("a", &mut actions);
-        assert_eq!(actions.iter().filter(|a| matches!(a, Action::DeleteSession(_))).count(), 1);
+        assert_eq!(actions.iter().filter(|a| matches!(a, Action::DeleteSessions(_))).count(), 1);
         assert!(chat.conversations.iter().all(|c| c.world.as_deref() != Some("a")));
         assert!(chat.conversations.iter().any(|c| c.world.as_deref() == Some("b")));
     }
