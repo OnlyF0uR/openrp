@@ -1,6 +1,9 @@
 //! Screens drawn offscreen and saved as PNGs, to look at the design in
 //! every scheme without opening the app. Run by hand:
 //! `OPENRP_SNAPSHOTS=<folder> cargo test -p openrp snapshots -- --ignored`
+//! `OPENRP_SCHEMES=black,white` and `OPENRP_SCENES=story,home` draw only
+//! those (several runs side by side finish sooner), `OPENRP_SCALE=2` as a
+//! display that dense would show them.
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +19,7 @@ use crate::image::ImageAtlas;
 use crate::library::Kind;
 use crate::login::Login;
 use crate::paint::{Painter, Rect};
+use crate::scenery::{Head, figure};
 use crate::text::{Fonts, GlyphAtlas};
 use crate::theme::Scheme;
 use crate::ui::Ui;
@@ -33,14 +37,19 @@ fn snapshots() {
     let Some(dir) = std::env::var_os("OPENRP_SNAPSHOTS").map(PathBuf::from) else { return };
     let Some(mut gpu) = Offscreen::new() else { return };
     std::fs::create_dir_all(&dir).expect("snapshot folder");
-    // A dusk sky, violet above and amber at the horizon: a world's picture.
-    let dusk = gradient((96, 60), [58.0, 42.0, 110.0], [236.0, 146.0, 72.0]);
-    write_png(&dir.join("world.png"), (96, 60), &dusk);
-    for (name, top, bottom) in PEOPLE {
-        write_png(&dir.join(format!("{name}.png")), (60, 80), &gradient((60, 80), top, bottom));
+    let only = |name: &str| std::env::var(name).map(|v| v.split(',').map(str::to_owned).collect::<Vec<_>>());
+    let (schemes, scenes) = (only("OPENRP_SCHEMES"), only("OPENRP_SCENES"));
+    let wanted = |list: &Result<Vec<String>, _>, name: &str| list.as_ref().is_ok_and(|l| l.iter().any(|n| n == name));
+    let scale = std::env::var("OPENRP_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    for (name, color, head) in PEOPLE {
+        // Runs side by side share the folder.
+        let path = dir.join(format!("{name}.png"));
+        if !path.exists() {
+            write_png(&path, (240, 320), &figure(name, "a harbour city", color, head, (240, 320)));
+        }
     }
     let fonts = Fonts::load();
-    for scheme in Scheme::ALL {
+    for scheme in Scheme::ALL.into_iter().filter(|s| schemes.is_err() || wanted(&schemes, s.key())) {
         let mut settings = story(&dir);
         settings.settings_open = true;
         let mut about = story(&dir);
@@ -147,10 +156,16 @@ fn snapshots() {
             ("ooc", ooc),
         ];
         for (name, mut chat) in screens {
-            let (pixels, size) = frame(&mut gpu, &fonts, scheme, 1.0, &mut |p, ui, view| {
+            if scenes.is_ok() && !wanted(&scenes, name) {
+                continue;
+            }
+            let (pixels, size) = frame(&mut gpu, &fonts, scheme, scale, &mut |p, ui, view| {
                 chat.draw(p, ui, view, scheme, &mut Vec::new());
             });
             write_png(&dir.join(format!("{name}-{}.png", scheme.key())), size, &pixels);
+        }
+        if scenes.is_ok() {
+            continue;
         }
         let mut scaled = story(&dir);
         let (pixels, size) = frame(&mut gpu, &fonts, scheme, FRACTIONAL, &mut |p, ui, view| {
@@ -184,6 +199,7 @@ fn frame(
         // A long frame: every ease lands at once.
         ui.begin(1.0, 10.0);
         let mut p = Painter::new(fonts, (&mut atlas, &mut images), &mut instances, scale, view, palette);
+        p.clock = 40.0;
         draw(&mut p, &mut ui, view);
         crate::titlebar::draw(&mut p, &mut ui, view, false);
         ui.end();
@@ -217,8 +233,11 @@ pub(super) fn story(dir: &Path) -> Chat {
         message.usage = Usage::new(1_240, 312);
         message
     };
+    let face = |id: &str| PEOPLE.iter().find(|(name, ..)| name.starts_with(id)).map_or_default(|(n, c, _)| (*n, *c));
     let member = |id: &str, name: &str, description: &str, present| CastMember {
         id: id.into(),
+        portrait: format!("{}.png", face(id).0),
+        color: face(id).1.into(),
         name: name.into(),
         description: description.into(),
         present,
@@ -241,6 +260,8 @@ pub(super) fn story(dir: &Path) -> Chat {
         player: Some(Player {
             name: "Wren".into(),
             description: "A courier new to the city.".into(),
+            portrait: "wren.png".into(),
+            color: face("wren").1.into(),
             ..Player::default()
         }),
         scene: "The night market under the old aqueduct; paper lanterns, rain on canvas awnings.".into(),
@@ -277,7 +298,8 @@ pub(super) fn story(dir: &Path) -> Chat {
         ],
     };
     let mut chat = Chat::new(Some("claude-opus-5-5".into()), Reasoning::Auto, vec![session.summary()]);
-    let world = World { id: "w".into(), name: "Lanternfall".into(), portrait: "world.png".into(), ..World::default() };
+    let world =
+        World { id: "w".into(), name: "Lanternfall".into(), description: LANTERNFALL.into(), ..World::default() };
     chat.library_loaded(vec![world], Vec::new(), Vec::new(), Portraits::at(dir.to_path_buf()));
     let id = chat.conversations.iter().find(|c| c.session_id == "s").map(|c| c.id).expect("the story is listed");
     chat.open(id, &mut Vec::new());
@@ -285,13 +307,18 @@ pub(super) fn story(dir: &Path) -> Chat {
     chat
 }
 
-/// Portraits drawn for the snapshots: a file name and its gradient.
-const PEOPLE: [(&str, [f32; 3], [f32; 3]); 4] = [
-    ("mira", [92.0, 54.0, 70.0], [214.0, 160.0, 128.0]),
-    ("tobin", [40.0, 64.0, 70.0], [150.0, 190.0, 170.0]),
-    ("sefa", [30.0, 30.0, 60.0], [120.0, 130.0, 220.0]),
-    ("wren", [70.0, 60.0, 40.0], [210.0, 190.0, 140.0]),
+/// Portraits painted for the snapshots: a file name, a colour and a head.
+const PEOPLE: [(&str, &str, Head); 5] = [
+    ("mira", "#e8a56a", Head::Knot),
+    ("tobin", "#6fc0ae", Head::Hat),
+    ("sefa", "#8f96f2", Head::Hood),
+    ("wren", "#d9bd6c", Head::Long),
+    ("oren", "#7fa9c9", Head::Short),
 ];
+
+/// What the snapshots' world is about: it says what picture it gets.
+const LANTERNFALL: &str = "A harbour city of canals and paper lanterns, where every debt is folded into a flame and set \
+    on the tide.";
 
 /// The library the chat snapshots draw from: characters with portraits
 /// (one starred), a world and a starred persona.
@@ -320,11 +347,28 @@ pub(super) fn library(chat: &mut Chat, dir: &Path) {
             false,
         ),
         character("sefa", "Sefa Lind", "A star-chart thief with a conscience she resents.", "sefa.png", false),
-        character("oren", "Oren", "The harbourmaster.", "", false),
+        character("oren", "Oren", "The harbourmaster, who counts ships the way others count sins.", "", false),
     ];
     let worlds = vec![
-        World { id: "w".into(), name: "Lanternfall".into(), portrait: "world.png".into(), ..World::default() },
-        World { id: "v".into(), name: "The Glass Steppe".into(), ..World::default() },
+        World { id: "w".into(), name: "Lanternfall".into(), description: LANTERNFALL.into(), ..World::default() },
+        World {
+            id: "v".into(),
+            name: "The Glass Steppe".into(),
+            description: "A desert of fused sand under two moons, crossed only by caravans of the stubborn.".into(),
+            ..World::default()
+        },
+        World {
+            id: "u".into(),
+            name: "Meridian Station".into(),
+            description: "The last port before the dark: a space station in orbit of a ringed planet.".into(),
+            ..World::default()
+        },
+        World {
+            id: "x".into(),
+            name: "Hollowmere".into(),
+            description: "A village the forest has been trying to take back for three hundred years.".into(),
+            ..World::default()
+        },
     ];
     let wren = Persona {
         id: "p".into(),
@@ -386,19 +430,6 @@ fn chat(dir: &Path) -> Chat {
     chat.open(id, &mut Vec::new());
     chat.session_loaded(id, Ok(chat_session()), &mut Vec::new());
     chat
-}
-
-/// A vertical gradient from `top` to `bottom`, `w` by `h`.
-fn gradient((w, h): (u32, u32), top: [f32; 3], bottom: [f32; 3]) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        let t = y as f32 / h as f32;
-        for _ in 0..w {
-            pixels.extend(top.iter().zip(bottom).map(|(a, b)| (a + (b - a) * t) as u8));
-            pixels.push(255);
-        }
-    }
-    pixels
 }
 
 fn write_png(path: &Path, (w, h): (u32, u32), rgba: &[u8]) {

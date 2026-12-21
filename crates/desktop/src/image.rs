@@ -148,6 +148,10 @@ impl ImageAtlas {
 /// A human-readable reason: unreadable, too large, or not a PNG, JPEG or
 /// WebP.
 pub fn thumbnail(key: &ImageKey) -> Result<Vec<u8>, String> {
+    // A picture the app paints itself.
+    if let Some(pixels) = crate::scenery::paint(&key.path, key.w, key.h) {
+        return Ok(pixels);
+    }
     let mut bytes = Vec::new();
     fs::File::open(&key.path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_FILE {
@@ -282,7 +286,7 @@ fn exif_orientation(exif: &[u8]) -> u8 {
 /// Scales `src` (`sw`×`sh` RGBA) to cover `dw`×`dh`, cropping the overflow
 /// evenly, by averaging every source pixel under each target pixel (with
 /// alpha weighting, so transparent edges do not darken).
-fn cover(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+pub fn cover(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     let mut out = vec![0; dw as usize * dh as usize * 4];
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
         return out;

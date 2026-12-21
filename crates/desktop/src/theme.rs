@@ -119,6 +119,58 @@ const BLACK: Palette = Palette {
     syntax: [hex(0xFF7B72), hex(0xA5D6FF), hex(0x79C0FF), hex(0x8B949E), hex(0xD2A8FF), hex(0xFFA657)],
 };
 
+/// Ink blue, like a clear night.
+const MIDNIGHT: Palette = Palette {
+    bg: hex(0x10151F),
+    panel: hex(0x090C13),
+    surface: hex(0x182030),
+    hover: hex(0x1D2637),
+    active: hex(0x273247),
+    border: hex(0x1F2939),
+    border_strong: hex(0x303D54),
+    border_focus: hex(0x516A96),
+    text: hex(0xE6EBF5),
+    text_muted: hex(0x9FAAC0),
+    text_faint: hex(0x65718B),
+    accent: hex(0x9CBDFF),
+    on_accent: hex(0x0B1222),
+    selection: hexa(0x9CBDFF, 0.22),
+    danger: hex(0xF47C7C),
+    shadow: hexa(0x02040A, 0.6),
+    code_bg: hex(0x151C2A),
+    link: hex(0x8CC2FF),
+    scrim: hexa(0x04070F, 0.62),
+    on_scrim: hex(0xF3F6FC),
+    // Tokyo Night.
+    syntax: [hex(0xBB9AF7), hex(0x9ECE6A), hex(0xFF9E64), hex(0x66709A), hex(0x7AA2F7), hex(0x2AC3DE)],
+};
+
+/// Plum and rose, like a theatre before the curtain.
+const VELVET: Palette = Palette {
+    bg: hex(0x19121A),
+    panel: hex(0x0F0A10),
+    surface: hex(0x241A26),
+    hover: hex(0x2B1F2D),
+    active: hex(0x38293B),
+    border: hex(0x2C202E),
+    border_strong: hex(0x443247),
+    border_focus: hex(0x7B5A7E),
+    text: hex(0xF1E8EF),
+    text_muted: hex(0xB9A6B6),
+    text_faint: hex(0x7D6B7B),
+    accent: hex(0xEBA2BB),
+    on_accent: hex(0x210E17),
+    selection: hexa(0xEBA2BB, 0.22),
+    danger: hex(0xFF7D73),
+    shadow: hexa(0x080308, 0.6),
+    code_bg: hex(0x201721),
+    link: hex(0xD9A6FF),
+    scrim: hexa(0x0C050C, 0.62),
+    on_scrim: hex(0xFBF3F8),
+    // Rosé Pine.
+    syntax: [hex(0xEB6F92), hex(0xF6C177), hex(0xEBBCBA), hex(0x7D7593), hex(0xC4A7E7), hex(0x9CCFD8)],
+};
+
 /// Clean white with ink-black controls.
 const WHITE: Palette = Palette {
     bg: hex(0xFFFFFF),
@@ -177,6 +229,10 @@ pub enum Scheme {
     /// [`BLACK`].
     #[default]
     Black,
+    /// [`MIDNIGHT`].
+    Midnight,
+    /// [`VELVET`].
+    Velvet,
     /// [`WHITE`].
     White,
     /// [`AMBER`].
@@ -185,13 +241,15 @@ pub enum Scheme {
 
 impl Scheme {
     /// Every scheme, in settings order.
-    pub const ALL: [Self; 3] = [Self::Black, Self::White, Self::Amber];
+    pub const ALL: [Self; 5] = [Self::Black, Self::Midnight, Self::Velvet, Self::White, Self::Amber];
 
     /// Its colours.
     #[must_use]
     pub fn palette(self) -> &'static Palette {
         match self {
             Self::Black => &BLACK,
+            Self::Midnight => &MIDNIGHT,
+            Self::Velvet => &VELVET,
             Self::White => &WHITE,
             Self::Amber => &AMBER,
         }
@@ -202,6 +260,8 @@ impl Scheme {
     pub fn label(self) -> &'static str {
         match self {
             Self::Black => "Black",
+            Self::Midnight => "Midnight",
+            Self::Velvet => "Velvet",
             Self::White => "White",
             Self::Amber => "Amber",
         }
@@ -212,6 +272,8 @@ impl Scheme {
     pub fn key(self) -> &'static str {
         match self {
             Self::Black => "black",
+            Self::Midnight => "midnight",
+            Self::Velvet => "velvet",
             Self::White => "white",
             Self::Amber => "amber",
         }

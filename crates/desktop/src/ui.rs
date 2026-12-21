@@ -258,6 +258,30 @@ pub mod icon {
     pub const PIN: char = '\u{e259}';
     /// A box with a lid (`archive`): the stories kept on this device.
     pub const ARCHIVE: char = '\u{e041}';
+    /// A letter (`type`): how the story is set.
+    pub const TYPE: char = '\u{e198}';
+    /// A cloud with rain: the weather behind a story.
+    pub const CLOUD_RAIN: char = '\u{e08e}';
+    /// A clock turning back (`history`): what is remembered.
+    pub const HISTORY: char = '\u{e1f5}';
+    /// A branch (`git-branch`): another way a story could go.
+    pub const BRANCH: char = '\u{e0e2}';
+    /// Two dice: chance.
+    pub const DICES: char = '\u{e2c5}';
+    /// A light bulb (`lightbulb`): ideas for what to do next.
+    pub const IDEA: char = '\u{e1c2}';
+    /// Layers: what the model reads.
+    pub const LAYERS: char = '\u{e529}';
+    /// A triangle (`play`): go on.
+    pub const PLAY: char = '\u{e13c}';
+    /// An hourglass: time goes by.
+    pub const HOURGLASS: char = '\u{e296}';
+    /// Crossing arrows (`shuffle`): a turn of events.
+    pub const SHUFFLE: char = '\u{e15e}';
+    /// An open door: someone arrives.
+    pub const DOOR: char = '\u{e3d6}';
+    /// An arrow on (`arrow-right`).
+    pub const ARROW_RIGHT: char = '\u{e049}';
 }
 
 /// A square ghost button showing `glyph`, faint until hovered. Returns

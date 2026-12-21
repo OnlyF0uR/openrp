@@ -30,6 +30,7 @@
 //! too. A record saved by a newer version of the app is shown but cannot
 //! be saved over.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -697,6 +698,9 @@ pub struct LibraryView {
     shown: Option<Kind>,
     /// Counts changes to the records, so the index knows to filter again.
     revision: u64,
+    /// Paths of the landscapes painted for worlds without a picture, by
+    /// world, as of a revision.
+    painted: RefCell<(u64, HashMap<String, String>)>,
     /// The index's rows (favourites first) and tag chips, and what they
     /// were worked out for.
     cache: Option<(FilterKey, Vec<usize>, Vec<String>)>,
@@ -827,6 +831,35 @@ impl LibraryView {
     #[must_use]
     pub fn portrait_path(&self, portrait: &str) -> Option<String> {
         self.portraits.as_ref()?.path(portrait).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// The picture of `world`: its own, or the landscape painted for it
+    /// ([`crate::scenery`]).
+    #[must_use]
+    pub fn world_picture(&self, world: &Record) -> String {
+        if let Some(path) = self.portrait_path(&world.portrait) {
+            return path;
+        }
+        // Found once per change to the library, not once per frame.
+        let mut painted = self.painted.borrow_mut();
+        if painted.0 != self.revision {
+            *painted = (self.revision, HashMap::new());
+        }
+        painted
+            .1
+            .entry(world.id.clone())
+            .or_insert_with(|| {
+                let about = format!("{} {}", world.tags.join(" "), world.description);
+                crate::scenery::path(&world.name, &about)
+            })
+            .clone()
+    }
+
+    /// The picture of `record` for its tile or card: a world always has
+    /// one, a person only their own.
+    #[must_use]
+    pub fn picture(&self, kind: Kind, record: &Record) -> Option<String> {
+        if kind == Kind::World { Some(self.world_picture(record)) } else { self.portrait_path(&record.portrait) }
     }
 
     /// Text committed by an input method: to the open form, or the filter.
@@ -1414,7 +1447,7 @@ impl LibraryView {
             if hover > 0.0 {
                 p.shadow(Rect::new(card.x, card.y + 6.0, card.w, card.h), fade(t.shadow, hover), radius, 16.0);
             }
-            portrait(p, self.portrait_path(&record.portrait).as_deref(), (&record.name, &record.color), card, radius);
+            portrait(p, self.picture(kind, record).as_deref(), (&record.name, &record.color), card, radius);
 
             // The band: name, then the comment that tells it apart, or its description.
             let band = Rect::new(card.x, card.bottom() - CARD_BAND, card.w, CARD_BAND);
@@ -2082,7 +2115,13 @@ pub fn portrait(p: &mut Painter, path: Option<&str>, (name, color): (&str, &str)
         return;
     }
     let ink = theme::character_color(&p.theme, name, color);
-    p.rect(rect, mix(p.theme.surface, ink, 0.2), radius);
+    let light = p.theme.is_light();
+    let (top, bottom) = if light { (0.3, 0.12) } else { (0.36, 0.1) };
+    p.gradient(rect, mix(p.theme.surface, ink, top), mix(p.theme.surface, ink, bottom), radius);
+    if path.is_some_and(crate::scenery::is_painted) {
+        // Being painted: colour alone until it is there.
+        return;
+    }
     let initial: String = name.trim().chars().next().map(char::to_uppercase).into_iter().flatten().collect();
     let style = Style { font: FontId::SERIF_BOLD, ..Style::semibold(rect.h * 0.46) };
     p.mark_centered(if initial.is_empty() { "?" } else { &initial }, style, rect, ink);

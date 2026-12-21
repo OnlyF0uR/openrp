@@ -46,7 +46,8 @@ use crate::app::Action;
 use crate::doc::Doc;
 use crate::editor::Editor;
 use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, first_line};
-use crate::paint::{Painter, Rect, fade};
+use crate::look::{Atmosphere, Look, Weather};
+use crate::paint::{Painter, Rect, fade, hexa};
 use crate::settings::{Provider, Purge, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
@@ -58,7 +59,7 @@ pub use dialog::GenerateJob;
 use history::{History, Place};
 use notice::Notice;
 use stream::{ActiveStream, Retry, Review};
-pub use stream::{ReviewJob, SendJob, request_shape};
+pub use stream::{MAX_CONTEXT, ReviewJob, SendJob, request_shape};
 pub use tools::{generator_tool, review_tool, tool_definitions};
 
 /// Model used until the user picks one.
@@ -728,6 +729,11 @@ pub struct Chat {
     utility_model: Option<String>,
     reasoning: Reasoning,
     reasoning_view: ReasoningView,
+    /// How stories are laid out and lit.
+    look: Look,
+    /// Tokens of a story sent before it is summarised, when the user
+    /// picked how many (see `stream::compact_limit`).
+    memory_span: Option<u64>,
     menu: Option<Menu>,
     /// Where the open menu was drawn last frame; blocks hover beneath it.
     menu_rect: Option<Rect>,
@@ -816,6 +822,8 @@ impl Chat {
             utility_model: None,
             reasoning,
             reasoning_view: ReasoningView::default(),
+            look: Look::default(),
+            memory_span: None,
             menu: None,
             menu_rect: None,
             menu_scroll: 0.0,
@@ -1319,6 +1327,22 @@ impl Chat {
             Some((id, Pending::Export(text))) => self.export(id, text, actions),
             None => {}
         }
+    }
+
+    /// Sets how stories are laid out and lit; every message is laid out again.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+        for entry in self.conversations.iter_mut().flat_map(|c| c.entries.iter_mut()) {
+            entry.doc = None;
+            entry.part_docs.clear();
+        }
+        self.selection = None;
+    }
+
+    /// Sets how many tokens of a story are sent before it is summarised;
+    /// `None` for the default.
+    pub fn set_memory_span(&mut self, span: Option<u64>) {
+        self.memory_span = span;
     }
 
     /// Sets how replies show reasoning. Blocks the user opened or closed
@@ -1843,6 +1867,9 @@ impl Chat {
         let lifted = Rect::new(main.x, main.y + 2.0, main.w, main.h);
         p.shadow(lifted, fade(p.theme.shadow, 0.35), theme::CANVAS_RADIUS, 18.0);
         p.bordered(main, p.theme.bg, theme::CANVAS_RADIUS, 1.0, p.theme.border);
+        if self.page == Page::Chat {
+            self.draw_atmosphere(p, main);
+        }
 
         // Overlays are drawn last, on top. Spotlight and the settings block
         // everything beneath them; an open menu blocks its own area (rect
@@ -1927,8 +1954,17 @@ impl Chat {
             let busy = self.conversations.iter().any(Conversation::busy);
             let utility =
                 self.utility_model.as_deref().map_or("Same as the story", |id| model_name(&self.models, id)).to_owned();
-            let (anchor, left, purge) =
-                self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, busy, actions);
+            let (anchor, left, purge) = self.settings.draw(
+                p,
+                ui,
+                view,
+                scheme,
+                (self.reasoning_view, self.look),
+                (&utility, self.memory_span),
+                totals,
+                busy,
+                actions,
+            );
             if let Some(purge) = purge {
                 let gone = self.purge(purge == Purge::Unpinned, actions);
                 self.settings.purged(gone);
@@ -2003,9 +2039,53 @@ impl Chat {
         self.menu_anchor = anchor;
     }
 
+    /// Draws what lies behind the open conversation, on the canvas `main`:
+    /// the picture of its world across the top (or the colours of a chat
+    /// partner's), sinking into the page, and the weather of its scene.
+    fn draw_atmosphere(&self, p: &mut Painter, main: Rect) {
+        // Thumbnail of the picture, and its proportions.
+        const PICTURE: (u32, u32) = (1024, 432);
+        let Some(conversation) = self.open_conversation().filter(|c| c.roleplay()) else { return };
+        if self.look.atmosphere == Atmosphere::Off || conversation.needs_player() {
+            return;
+        }
+        let t = p.theme;
+        // Inside the canvas's outline, its top corners rounded like the canvas.
+        let radius = theme::CANVAS_RADIUS - 1.0;
+        let page = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, main.h - 2.0);
+        let tall = page.w * PICTURE.1 as f32 / PICTURE.0 as f32;
+        let saved = p.push_clip(page);
+        if let Some(partner) = conversation.face() {
+            if let Some(path) = self.library.portrait_path(&partner.portrait).filter(|_| !t.is_light()) {
+                let wash = Rect::new(page.x, page.y, page.w, (page.h * 0.62).min(560.0));
+                p.backdrop(&path, wash, radius, 0.62);
+                p.gradient(wash, fade(t.bg, 0.45), t.bg, radius);
+            }
+        } else if let Some(world) = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w))
+            && !conversation.entries.is_empty()
+        {
+            let sky = Rect::new(page.x, page.y, page.w, tall);
+            let path = self.library.world_picture(world);
+            p.stretched(&path, sky, radius, if t.is_light() { 0.42 } else { 0.62 }, PICTURE);
+            // Darker (or paler) behind the header's text, gone by the foot.
+            p.gradient(Rect::new(sky.x, sky.y, sky.w, 96.0), fade(t.bg, 0.5), fade(t.bg, 0.0), radius);
+            p.gradient(sky, fade(t.bg, 0.12), t.bg, radius);
+        }
+        let weather = Weather::of(&conversation.scene).or_else(|| {
+            // A chat has no scene of its own: its latest words set it.
+            let latest = conversation.entries.iter().rev().filter(|e| e.message.is_reply()).take(3);
+            latest.filter(|_| conversation.is_chat()).find_map(|e| Weather::of(&e.message.content))
+        });
+        if let Some(weather) = weather {
+            let living = self.look.atmosphere == Atmosphere::Living;
+            let color = weather_color(&t, weather);
+            p.weather(page, radius, (weather, living), color, (Self::column(main), 0.42));
+        }
+        p.set_clip(saved);
+    }
+
     /// Title bar of the chat area: session title, cost and, in a story, the
-    /// Cast button (`cast_open` while the panel shows), over a wash of the
-    /// world's picture. Returns whether the Cast button was clicked.
+    /// Cast button (`cast_open` while the panel shows). Returns whether the Cast button was clicked.
     fn draw_header(
         &mut self,
         p: &mut Painter,
@@ -2021,23 +2101,6 @@ impl Chat {
         let (world, title) = (conversation.world.clone(), conversation.title.clone());
         let partner = conversation.face();
         let world = world.map(|id| self.library.get(Kind::World, &id));
-        // The world's colours (or a chat partner's) wash the top of the
-        // canvas and fade into it; on a light page a tint only muddies it.
-        let picture = match &partner {
-            Some(partner) => self.library.portrait_path(&partner.portrait),
-            None => world.flatten().and_then(|w| self.library.portrait_path(&w.portrait)),
-        };
-        if let Some(path) = picture.filter(|_| !t.is_light()) {
-            // Inside the canvas's outline, its top corners rounded like the
-            // canvas; the lower ones fall below the clip, where it has faded.
-            let radius = theme::CANVAS_RADIUS - 1.0;
-            let shown = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, (main.h * 0.4).min(260.0));
-            let wash = Rect::new(shown.x, shown.y, shown.w, shown.h + radius);
-            let saved = p.push_clip(shown);
-            p.backdrop(&path, wash, radius, 0.6);
-            p.gradient(wash, fade(t.bg, 0.4), t.bg, radius);
-            p.set_clip(saved);
-        }
         // A chat is named after who it is with, a story after its world.
         let world = match partner {
             Some(partner) => Some(partner.name),
@@ -2173,6 +2236,20 @@ impl Chat {
         let width = theme::COLUMN_WIDTH.min(main.w - 64.0);
         (main.x + ((main.w - width) * 0.5).round(), width)
     }
+}
+
+/// The colour of `weather` on the page of palette `t`.
+fn weather_color(t: &theme::Palette, weather: Weather) -> [f32; 4] {
+    let (dark, light) = match weather {
+        Weather::Rain | Weather::Storm => (hexa(0xB9D3F0, 0.34), hexa(0x42546B, 0.3)),
+        Weather::Snow => (hexa(0xEAF2FF, 0.6), hexa(0x7D93B2, 0.42)),
+        Weather::Fog => (hexa(0xC7D2DD, 0.17), hexa(0x6B7785, 0.16)),
+        Weather::Embers => (hexa(0xFFA04D, 0.8), hexa(0xD2601A, 0.6)),
+        Weather::Petals => (hexa(0xF5B3C8, 0.55), hexa(0xD9809C, 0.5)),
+        Weather::Stars => (hexa(0xF3EFFF, 0.75), hexa(0x5B5F8A, 0.35)),
+        Weather::Motes => (hexa(0xFFD98A, 0.55), hexa(0xC08A2B, 0.45)),
+    };
+    if t.is_light() { light } else { dark }
 }
 
 /// The canvas the page floats on in `area` (the window right of the

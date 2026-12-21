@@ -202,10 +202,20 @@ impl Doc {
     }
 
     /// Lays out a character's speech (Markdown) at `width` in the story's
-    /// serif: their words in the text colour, their actions (italics) muted.
+    /// `prose`: their words in the text colour, their actions (italics) muted.
     #[must_use]
-    pub fn speech(fonts: &Fonts, src: &str, width: f32, scale: f32, previous: Option<Self>) -> Self {
-        Self::build(fonts, src, (width, scale), (INK_TEXT, INK_MUTED), theme::PROSE, previous)
+    pub fn speech(fonts: &Fonts, src: &str, prose: Style, (width, scale): (f32, f32), previous: Option<Self>) -> Self {
+        Self::build(fonts, src, (width, scale), (INK_TEXT, INK_MUTED), prose, previous)
+    }
+
+    /// How wide its text runs, at most the width it was laid out at: what
+    /// a bubble around it needs. A code block or table takes it all.
+    #[must_use]
+    pub fn content_width(&self) -> f32 {
+        if self.decos.iter().any(|d| matches!(d.deco, Deco::Code { .. } | Deco::Table { .. })) {
+            return f32::from_bits(self.key.0);
+        }
+        self.texts.iter().map(|t| t.x + t.layout.width()).fold(0.0, f32::max)
     }
 
     /// [`Doc::markdown`] with `inks` for plain and emphasised text, and
