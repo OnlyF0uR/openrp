@@ -249,7 +249,7 @@ impl SettingsView {
                 let count = Scheme::ALL.len() as f32;
                 let tile_w = ((width - 10.0 * (count - 1.0)) / count).floor();
                 let preview_h = (tile_w * 0.62).round();
-                let card_h = preview_h + 38.0;
+                let card_h = preview_h + 46.0;
                 for (i, choice) in Scheme::ALL.into_iter().enumerate() {
                     let tile = Rect::new(x + i as f32 * (tile_w + 10.0), y, tile_w, card_h);
                     if theme_card(p, ui, tile, preview_h, choice, choice == scheme) && choice != scheme {

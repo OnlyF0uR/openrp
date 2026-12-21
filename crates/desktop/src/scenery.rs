@@ -144,6 +144,15 @@ pub fn path(name: &str, about: &str) -> String {
     format!("{PREFIX}{}:{name}", place.key())
 }
 
+/// The path of a landscape lit in `color` (`#rrggbb`; anything else is
+/// ignored), for whoever is called `name`: what lies behind a chat.
+#[must_use]
+pub fn tinted(name: &str, about: &str, color: [f32; 3]) -> String {
+    let path = path(name, about);
+    let (place, name) = path[PREFIX.len()..].split_once(':').unwrap_or(("peaks", ""));
+    format!("{PREFIX}{place}{}:{name}", crate::theme::to_hex(color))
+}
+
 /// Whether `path` names a painted picture rather than a file.
 #[must_use]
 pub fn is_painted(path: &str) -> bool {
@@ -155,9 +164,14 @@ pub fn is_painted(path: &str) -> bool {
 #[must_use]
 pub fn paint(path: &str, w: u32, h: u32) -> Option<Vec<u8>> {
     let (key, name) = path.strip_prefix(PREFIX)?.split_once(':')?;
+    // A colour to light it in may follow the place.
+    let (key, light) = key.split_once('#').unwrap_or((key, ""));
     let place = WORDS.iter().find(|(_, k, _)| *k == key).map(|(place, ..)| *place)?;
     let finer = FINEST.div_ceil(h.max(1)).clamp(1, 6);
-    let scene = Scene::new(place, seed_of(name));
+    let mut scene = Scene::new(place, seed_of(name));
+    if let Some(light) = parse_hex(light).filter(|_| !light.is_empty()) {
+        scene.tint(light);
+    }
     let (pw, ph) = (w * finer, h * finer);
     let pixels = to_bytes(&scene.render(pw, ph));
     Some(if finer == 1 { pixels } else { crate::image::cover(&pixels, pw, ph, w, h) })
@@ -295,11 +309,7 @@ fn silhouette((x, y): (f32, f32), head: Head, side: f32) -> f32 {
             let tilt = y - x * 0.1 + x * x * 0.3;
             let (dx, dy) = (x / 0.19, (tilt - 0.335) / 0.02);
             let brim = (dx.hypot(dy) - 1.0) * 0.02;
-            let crown = merge(
-                limb((-0.04, 0.27), (-0.05, 0.33), 0.044, 0.05),
-                limb((0.04, 0.262), (0.05, 0.33), 0.04, 0.05),
-                0.05,
-            );
+            let crown = limb((-0.034, 0.288), (0.034, 0.28), 0.062, 0.058).max(tilt - 0.35);
             merge(body, brim.min(crown), 0.008)
         }
     }
@@ -742,6 +752,11 @@ mod tests {
         // Odd sizes and names, and a path of ours that names no place.
         assert_eq!(paint(&super::path("", ""), 1, 1).unwrap().len(), 4);
         assert_eq!(paint(&super::path("a:b:c", "🙂"), 3, 200).unwrap().len(), 3 * 200 * 4);
+        let lit = tinted("Mira", "a harbour city", [1.0, 0.5, 0.2]);
+        assert!(
+            is_painted(&lit)
+                && paint(&lit, 8, 8).unwrap() != paint(&super::path("Mira", "a harbour city"), 8, 8).unwrap()
+        );
         assert!(paint("scenery:nowhere:x", 4, 4).is_none() && paint("/a.png", 4, 4).is_none());
         assert_eq!(figure("Mira", "", "nonsense", Head::Hood, (12, 16)).len(), 12 * 16 * 4);
     }

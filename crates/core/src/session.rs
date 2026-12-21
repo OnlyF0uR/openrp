@@ -30,6 +30,8 @@ use crate::responses::{Role, Usage};
 
 /// Most characters of a chat's latest words its index entry keeps.
 const PREVIEW_CHARS: usize = 120;
+/// Most faces of a story's cast its index entry keeps.
+const FACES: usize = 5;
 
 /// The latest words of a chat, as the sidebar shows them under its name:
 /// its last message (`You: ` before the user's) on one line, without
@@ -50,6 +52,12 @@ pub fn preview<'a>(messages: impl DoubleEndedIterator<Item = &'a StoredMessage>)
         }
     }
     String::new()
+}
+
+/// The members of `cast` present in the scene, as an index entry keeps them.
+#[must_use]
+pub fn faces(cast: &[CastMember]) -> Vec<Partner> {
+    cast.iter().filter(|m| m.present).take(FACES).map(CastMember::face).collect()
 }
 
 /// Name of the index file. The leading dot keeps it out of session scans,
@@ -115,6 +123,19 @@ pub enum Mode {
     #[default]
     #[serde(other)]
     Story,
+}
+
+impl CastMember {
+    /// Who they are at a glance: what the sidebar and Home show of them.
+    #[must_use]
+    pub fn face(&self) -> Partner {
+        Partner {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            portrait: self.portrait.clone(),
+            color: self.color.clone(),
+        }
+    }
 }
 
 /// Who a chat is with, as the sidebar shows them before the chat is read.
@@ -328,13 +349,13 @@ impl Session {
             pinned: self.pinned,
             mode: self.mode,
             world: self.world.clone(),
-            partner: self.partner().map(|m| Partner {
-                id: m.id.clone(),
-                name: m.name.clone(),
-                portrait: m.portrait.clone(),
-                color: m.color.clone(),
-            }),
-            preview: if self.mode == Mode::Chat { preview(self.messages.iter()) } else { String::new() },
+            partner: self.partner().map(CastMember::face),
+            faces: if self.mode == Mode::Chat { Vec::new() } else { faces(&self.cast) },
+            preview: if self.mode == Mode::Chat {
+                preview(self.messages.iter())
+            } else {
+                self.scene.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(PREVIEW_CHARS).collect()
+            },
             cost: self.cost(),
             tokens: self.tokens(),
         }
@@ -366,7 +387,10 @@ pub struct SessionSummary {
     /// Who a chat is with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partner: Option<Partner>,
-    /// A chat's latest words (see [`preview`]).
+    /// Who is in a story's scene, the first few.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<Partner>,
+    /// A chat's latest words (see [`preview`]), or where a story is now.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub preview: String,
     /// Total spent in USD.

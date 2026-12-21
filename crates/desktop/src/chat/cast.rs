@@ -22,7 +22,7 @@ use winit::window::CursorIcon;
 
 use super::{Chat, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
-use crate::library::{Kind, Record, first_line, portrait};
+use crate::library::{Kind, Record, first_line, portrait, shade};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::{FontId, Style};
 use crate::theme;
@@ -387,10 +387,8 @@ impl Chat {
             let rect = Rect::new(x, y, content_w, BANNER_H);
             portrait(p, Some(path), (&world_name, ""), rect, theme::RADIUS + 2.0);
             let band = Rect::new(x, rect.bottom() - 38.0, content_w, 38.0);
-            let saved = p.push_clip(band);
-            p.rect(Rect::new(band.x, band.y - 8.0, band.w, band.h + 8.0), t.scrim, theme::RADIUS + 2.0);
-            p.set_clip(saved);
-            let style = Style { font: FontId::SERIF_BOLD, ..theme::LABEL };
+            shade(p, rect, 80.0, theme::RADIUS + 2.0);
+            let style = Style { font: FontId::SERIF_BOLD, size: 17.0, line_height: 1.3 };
             let mut name = p.layout(&world_name, style, None);
             name.truncate(p.fonts, content_w - 24.0);
             p.text(&name, band.x + 12.0, band.y + (band.h - name.height()) * 0.5, t.on_scrim);
