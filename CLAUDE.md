@@ -55,6 +55,7 @@ Everything lives in `~/.openrp/`: `config.toml`, `sessions/<id>.json` + `session
 - Unknown config lines are kept and written back, and so is a malformed line of a known key (`Config::parse`: only its setting is lost, and the app says so). A config file that cannot be read at all is never saved over. Old `token`/`provider` lines (a sign-in that is gone) are dropped.
 - Another app also uses `~/.openrp/`: keep file names distinct from its.
 - A session stores copies of its cast; the prompt reads the world and its lore from the library at send time, and greetings come from the library character a member was cast from.
+- A session's `pinned` puts it above the rest in the sidebar and keeps it through Settings › Stories › Delete the unpinned (`Chat::purge`). A pin is written alone (`SessionStore::set_pinned`, never touching `updated`), as the story may not be read yet; copies and duplicates start unpinned. Bulk deletes are one `Action::DeleteSessions`, so the index is written once.
 - A record's `comment` is private: shown on cards and in pickers, never sent in a prompt or written into an exported card or story file.
 - A story file (`.openrp`, `core/src/story.rs`: `write_story`/`read_story`) is a story to back up or move: its `Session`, the `World` it is played in and their portraits in base64. Reading one trusts nothing (ids and images are checked, a newer file refused); the app adds the world only if the library lacks it, and a story already here comes in as an unbilled copy (`Chat::stories_imported`).
 

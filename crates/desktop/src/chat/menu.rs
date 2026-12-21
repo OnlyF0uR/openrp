@@ -185,12 +185,14 @@ impl Chat {
             }
             Menu::Session(id) => {
                 let chat = self.conversations.iter().any(|c| c.id == id && c.is_chat());
+                let pinned = self.conversations.iter().any(|c| c.id == id && c.pinned);
                 let frame = if chat {
                     MenuItem::new("Start over", "A new chat, same setup")
                 } else {
                     MenuItem::new("Duplicate frame", "Cast and setup only")
                 };
                 let items = vec![
+                    if pinned { MenuItem::new("Unpin", "") } else { MenuItem::new("Pin", "Keep it at the top") },
                     MenuItem::new("Duplicate", "Exact copy"),
                     frame,
                     MenuItem::new("Export story", "Full backup file"),
@@ -405,8 +407,9 @@ impl Chat {
             Menu::CastLibrary => self.library_menu_picked(index, actions),
             Menu::Member(member) => self.member_menu_picked(member, index, actions),
             Menu::Session(id) => match index {
-                0 | 1 => self.duplicate(id, index == 1, actions),
-                2 | 3 => self.export(id, index == 3, actions),
+                0 => self.toggle_pin(id, actions),
+                1 | 2 => self.duplicate(id, index == 2, actions),
+                3 | 4 => self.export(id, index == 4, actions),
                 _ => self.delete_conversation(id, actions),
             },
             Menu::Record => {

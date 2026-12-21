@@ -46,6 +46,28 @@ fn snapshots() {
         let mut about = story(&dir);
         about.settings_open = true;
         about.settings.show_about();
+        // The sidebar with stories pinned above the rest, beside the
+        // Stories page asking to confirm deleting the rest.
+        let mut stories = story(&dir);
+        stories.current().pinned = true;
+        for (i, (title, pinned)) in
+            [("Lanterns at low tide", true), ("The duel at Ashe's stall", false), ("Smugglers' bells", false)]
+                .into_iter()
+                .enumerate()
+        {
+            let summary = openrp_core::SessionSummary {
+                id: format!("extra{i}"),
+                title: title.into(),
+                updated: 1,
+                pinned,
+                world: Some("w".into()),
+                ..openrp_core::SessionSummary::default()
+            };
+            let id = stories.next_id();
+            stories.conversations.push(super::Conversation::from_summary(id, summary));
+        }
+        stories.settings_open = true;
+        stories.settings.show_stories(true);
         let mut worlds = story(&dir);
         worlds.page = Page::Library(Kind::World);
         // The thinking menu, open from its button in the Direction form.
@@ -110,6 +132,7 @@ fn snapshots() {
             ("story", story(&dir)),
             ("settings", settings),
             ("about", about),
+            ("stories", stories),
             ("worlds", worlds),
             ("menu", menu),
             ("session", session),
@@ -207,6 +230,7 @@ pub(super) fn story(dir: &Path) -> Chat {
         title: "The heron letter".into(),
         created: 1,
         updated: 2,
+        pinned: false,
         mode: Mode::Story,
         world: Some("w".into()),
         cast: vec![

@@ -231,6 +231,12 @@ cargo clippy --workspace --all-targets
   and the direction, ready for a new story (for a chat, **Start over**: the same setup, opened
   by their greeting again). **Export as text** saves a readable transcript.
   A notice then offers the folder it went to.
+- **Pinned stories**: **Pin** in a session's ⋯ keeps it at the top of the sidebar, under
+  **Pinned**, with the rest under **Recent** below (the heading follows as you scroll). Pinning
+  doesn't count as activity, so a story keeps its place among the others when unpinned.
+- **Clearing out**: Settings › Stories deletes every unpinned chat and story at once, keeping
+  the pinned, or deletes everything. Each asks once more, as nothing brings them back; worlds,
+  characters and personas stay either way.
 - **Story files**: **Export story** in a session's ⋯ saves all of a story as one `.openrp` file,
   to back up or take to another computer: every message with its swipes, tool calls and costs,
   the scene, memories, direction, model, your character and the cast, the world it is played in
@@ -251,8 +257,8 @@ cargo clippy --workspace --all-targets
   close buttons, and the window's edges resize it; macOS keeps its traffic lights). Below it the
   sidebar and the cast panel sit on the window, and the page floats between them on a rounded
   canvas; on a dark scheme a story's world (or a chat partner's portrait) tints the top of it. The
-  sidebar lists the library (Worlds, Characters, Personas) and under it, as **Recent**, every chat
-  (their face) and story (its world's picture); import, search and Home are icons over them, the
+  sidebar lists the library (Worlds, Characters, Personas) and under it every chat (their face)
+  and story (its world's picture), the pinned first; import, search and Home are icons over them, the
   settings an icon at its foot. Three schemes:
   **Black** (the default), **White**, and **Amber**, a warm cream that is light but easy on the
   eyes, with little blue in it. Icons are Lucide's.
@@ -262,7 +268,7 @@ cargo clippy --workspace --all-targets
   outside closes it) with a page per section: Appearance (Black, White and Amber schemes, reasoning display),
   Models (a **background model** for memory reviews, summaries and generated characters: a
   cheaper one saves money, and summaries stay on the story's model when it holds less
-  context), Usage totals, and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
+  context), Usage totals, Stories (deleting the unpinned ones, or all), and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
   key in use; the data folder).
 - **Anthropic or any OpenAI-compatible provider**: until one is set, the app asks for its base
   URL and API key (left empty for a local server that needs none), with presets for Anthropic,
@@ -410,8 +416,8 @@ lives in `~/.openrp/`:
   by hand that cannot be read: only its setting falls back to the default, and the app says so.
 - `sessions/<id>.json`: one file per story or chat (`mode`: a chat's cast is the one character
   it is with), with its world, your character, its cast (copies),
-  its scene, memories, model and effort, and direction (creativity, length, note), each reply's tool calls, and each reply's tokens and cost at the
-  prices of the time. `.index.json` next to them holds titles, totals, and who a chat is with and
+  its scene, memories, model and effort, whether it is pinned, and direction (creativity, length, note), each reply's tool calls, and each reply's tokens and cost at the
+  prices of the time. `.index.json` next to them holds titles, totals, pins, and who a chat is with and
   its latest words, so startup reads only the index; a session's messages load when it is opened.
 - `worlds/<id>.json`, `characters/<id>.json` and `personas/<id>.json`: one file per world,
   character or persona, with its tags and star (and the lore of worlds and characters, and a

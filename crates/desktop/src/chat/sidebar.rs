@@ -1,7 +1,7 @@
 //! The sidebar: the library (worlds, characters, personas), then every
-//! saved chat and story, newest first, each with its partner's portrait or
-//! its world's picture; the search, import and home are icons over them,
-//! the settings an icon at the foot.
+//! saved chat and story, the pinned first, then the rest newest first, each
+//! with its partner's portrait or its world's picture; the search, import
+//! and home are icons over them, the settings an icon at the foot.
 
 use openrp_core::unix_now;
 use winit::window::CursorIcon;
@@ -19,6 +19,8 @@ const ROW_H: f32 = 32.0;
 const STORY_H: f32 = 46.0;
 /// Inset of rows from the sidebar's edges.
 const INSET: f32 = theme::GAP;
+/// Height of the heading between the pinned stories and the rest.
+const CAPTION_H: f32 = 30.0;
 
 impl Chat {
     pub(super) fn draw_sidebar(&mut self, p: &mut Painter, ui: &mut Ui, area: Rect, actions: &mut Vec<Action>) {
@@ -47,9 +49,6 @@ impl Chat {
         let add = Rect::new(area.right() - INSET - 29.0, top, 28.0, 28.0);
         let search = Rect::new(add.x - 30.0, top, 28.0, 28.0);
         let import = Rect::new(search.x - 30.0, top, 28.0, 28.0);
-        if ![add, search, import].into_iter().any(|tool| ui.hovered(tool)) {
-            p.label("RECENT", theme::CAPTION, INSET + 10.0, top + 7.0, t.text_faint);
-        }
         // Something new (Ctrl/Cmd+N) starts at home: a chat or a story.
         if tool(p, ui, add, icon::PLUS, &format!("New chat or story  {PRIMARY_KEY}+N"), import.x - 8.0) {
             self.go_home();
@@ -74,15 +73,26 @@ impl Chat {
             self.toggle_settings();
         }
         let list = Rect::new(0.0, top + 32.0, area.w, foot - 6.0 - top - 32.0);
-        self.draw_stories(p, ui, list, actions);
+        let pinned_above = self.draw_stories(p, ui, list, actions);
+        // The heading names what is at the list's top: the pinned stories
+        // until the rest's own heading scrolls up into its place.
+        if ![add, search, import].into_iter().any(|tool| ui.hovered(tool)) {
+            let heading = if pinned_above { "PINNED" } else { "RECENT" };
+            p.label(heading, theme::CAPTION, INSET + 10.0, top + 7.0, t.text_faint);
+        }
     }
 
-    /// Every saved story in `list`, the open one lit.
-    fn draw_stories(&mut self, p: &mut Painter, ui: &mut Ui, list: Rect, actions: &mut Vec<Action>) {
+    /// Every saved story in `list`, the pinned first, the open one lit.
+    /// Returns whether pinned stories are at the list's top.
+    fn draw_stories(&mut self, p: &mut Painter, ui: &mut Ui, list: Rect, actions: &mut Vec<Action>) -> bool {
         let t = p.theme;
         let width = list.w - 2.0 * INSET;
         let shown = |c: &&super::Conversation| !c.is_fresh();
-        let content_h = self.conversations.iter().filter(shown).count() as f32 * (STORY_H + 2.0);
+        let pinned = self.conversations.iter().filter(shown).filter(|c| c.pinned).count();
+        let rest = self.conversations.iter().filter(shown).count() - pinned;
+        // The rest get a heading of their own under the pinned.
+        let caption = if pinned > 0 && rest > 0 { CAPTION_H } else { 0.0 };
+        let content_h = (pinned + rest) as f32 * (STORY_H + 2.0) + caption;
         let offset = self.sidebar_scroll.update(ui, ui.hovered(list));
         self.sidebar_scroll.finish(ui, content_h, list.h);
         if content_h == 0.0 {
@@ -99,7 +109,17 @@ impl Chat {
         };
         let mut toggle_menu = None;
         let mut y = list.y - offset;
-        for conversation in self.conversations.iter().filter(shown) {
+        let rest_top = y + pinned as f32 * (STORY_H + 2.0);
+        let ordered = self.conversations.iter().filter(shown).filter(|c| c.pinned);
+        let mut captioned = caption == 0.0;
+        for conversation in ordered.chain(self.conversations.iter().filter(shown).filter(|c| !c.pinned)) {
+            if !conversation.pinned && !captioned {
+                captioned = true;
+                // Faded as it nears the top, where the fixed heading takes over.
+                let ink = fade(t.text_faint, ((y - list.y) / 12.0).clamp(0.0, 1.0));
+                p.label("RECENT", theme::CAPTION, INSET + 10.0, y + 9.0, ink);
+                y += caption;
+            }
             let item = Rect::new(INSET, y, width, STORY_H);
             y += STORY_H + 2.0;
             if item.bottom() < list.y || item.y > list.bottom() {
@@ -197,6 +217,7 @@ impl Chat {
         if let Some((id, anchor)) = toggle_menu {
             self.toggle_menu_at(Menu::Session(id), anchor);
         }
+        pinned > 0 && (rest == 0 || rest_top + 9.0 > list.y)
     }
 }
 

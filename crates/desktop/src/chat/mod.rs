@@ -47,7 +47,7 @@ use crate::doc::Doc;
 use crate::editor::Editor;
 use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, first_line};
 use crate::paint::{Painter, Rect, fade};
-use crate::settings::{Provider, SettingsView, Totals};
+use crate::settings::{Provider, Purge, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
 use crate::theme::{self, Scheme};
@@ -420,6 +420,8 @@ struct Conversation {
     title: String,
     created: u64,
     updated: u64,
+    /// Listed above the others, and kept when the unpinned are deleted.
+    pinned: bool,
     /// A story told by a cast, or a chat with one character.
     mode: Mode,
     /// Who a chat is with, from the index, until its cast is read.
@@ -485,6 +487,7 @@ impl Conversation {
             title: String::new(),
             created: now,
             updated: now,
+            pinned: false,
             mode: Mode::Story,
             partner: None,
             preview: String::new(),
@@ -519,6 +522,7 @@ impl Conversation {
             title: summary.title,
             created: summary.created,
             updated: summary.updated,
+            pinned: summary.pinned,
             mode: summary.mode,
             partner: summary.partner,
             preview: summary.preview,
@@ -553,6 +557,7 @@ impl Conversation {
             title: self.title.clone(),
             created: self.created,
             updated: self.updated,
+            pinned: self.pinned,
             mode: self.mode,
             world: self.world.clone(),
             cast: self.cast.clone(),
@@ -1023,17 +1028,48 @@ impl Chat {
 
     /// Removes a conversation and its saved session.
     fn delete_conversation(&mut self, id: u64, actions: &mut Vec<Action>) {
-        let Some(index) = self.conversations.iter().position(|c| c.id == id) else {
-            return;
-        };
-        let conversation = self.conversations.remove(index);
-        if let Some(stream) = conversation.stream {
-            stream.cancel.store(true, Ordering::Relaxed);
+        self.delete_conversations(|c| c.id == id, actions);
+    }
+
+    /// Removes every conversation `doomed` picks, stopping their replies,
+    /// and their saved sessions, in one write. Returns how many went.
+    fn delete_conversations(&mut self, doomed: impl Fn(&Conversation) -> bool, actions: &mut Vec<Action>) -> usize {
+        let (gone, kept): (Vec<Conversation>, Vec<Conversation>) =
+            std::mem::take(&mut self.conversations).into_iter().partition(|c| doomed(c));
+        self.conversations = kept;
+        if gone.is_empty() {
+            return 0;
         }
-        actions.push(Action::DeleteSession(conversation.session_id));
-        if self.current == id {
+        let mut ids = Vec::with_capacity(gone.len());
+        for conversation in &gone {
+            if let Some(stream) = &conversation.stream {
+                stream.cancel.store(true, Ordering::Relaxed);
+            }
+            // One never begun was never saved.
+            if !conversation.is_fresh() {
+                ids.push(conversation.session_id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            actions.push(Action::DeleteSessions(ids));
+        }
+        if gone.iter().any(|c| c.id == self.current) {
             self.new_conversation();
         }
+        gone.len()
+    }
+
+    /// Deletes every saved chat and story, or only the unpinned ones when
+    /// `keep_pinned`. Returns how many went.
+    fn purge(&mut self, keep_pinned: bool, actions: &mut Vec<Action>) -> usize {
+        self.delete_conversations(|c| !c.is_fresh() && (!keep_pinned || !c.pinned), actions)
+    }
+
+    /// Pins conversation `id` above the others, or unpins it.
+    pub(super) fn toggle_pin(&mut self, id: u64, actions: &mut Vec<Action>) {
+        let Some(conversation) = self.find(id).filter(|c| !c.is_fresh()) else { return };
+        conversation.pinned = !conversation.pinned;
+        actions.push(Action::PinSession(conversation.session_id.clone(), conversation.pinned));
     }
 
     /// The saved stories of the world open on the worlds page, newest first.
@@ -1121,7 +1157,7 @@ impl Chat {
         let Some(source) = self.read_first(id, Pending::Duplicate(frame), actions) else { return };
         let mut session = source.to_session();
         let now = unix_now();
-        (session.id, session.created, session.updated) = (new_id(), now, now);
+        (session.id, session.created, session.updated, session.pinned) = (new_id(), now, now, false);
         if frame {
             // Named by its first prompt, like any new story.
             session.title.clear();
@@ -1324,6 +1360,7 @@ impl Chat {
             cost: t.cost + c.cost(),
             tokens: t.tokens.saturating_add(c.tokens()),
             sessions: t.sessions + 1,
+            pinned: t.pinned + usize::from(c.pinned),
         })
     }
 
@@ -1890,8 +1927,12 @@ impl Chat {
             let busy = self.conversations.iter().any(Conversation::busy);
             let utility =
                 self.utility_model.as_deref().map_or("Same as the story", |id| model_name(&self.models, id)).to_owned();
-            let (anchor, left) =
+            let (anchor, left, purge) =
                 self.settings.draw(p, ui, view, scheme, self.reasoning_view, &utility, totals, busy, actions);
+            if let Some(purge) = purge {
+                let gone = self.purge(purge == Purge::Unpinned, actions);
+                self.settings.purged(gone);
+            }
             if let Some(anchor) = anchor {
                 self.toggle_menu_at(Menu::UtilityModel, anchor);
             } else if left && settings_were_open && self.menu.is_none() {
@@ -2172,6 +2213,7 @@ fn memories_label(count: usize, reviewing: bool) -> String {
 
 /// Marks `session` as a copy of a story kept here: named so, and unbilled.
 fn as_copy(session: &mut Session) {
+    session.pinned = false;
     if !session.title.is_empty() {
         session.title.push_str(" (copy)");
     }
@@ -2436,6 +2478,7 @@ mod tests {
             title: "Hi".into(),
             created: 1,
             updated: 2,
+            pinned: true,
             mode: Mode::Story,
             world: None,
             cast: Vec::new(),
@@ -2967,6 +3010,54 @@ mod tests {
     }
 
     #[test]
+    fn pinned_stories_stay_when_the_rest_are_deleted() {
+        let saved = |id: &str, updated| Session {
+            id: id.into(),
+            title: id.into(),
+            updated,
+            messages: vec![StoredMessage::new(Role::User, "hi".into())],
+            ..Session::default()
+        };
+        let (a, b, c) = (saved("a", 3), saved("b", 2), saved("c", 1));
+        let mut chat = Chat::new(None, Reasoning::Auto, vec![a.summary(), b.summary(), c.summary()]);
+        let id = |chat: &Chat, session: &str| chat.conversations.iter().find(|c| c.session_id == session).unwrap().id;
+
+        // Pinning writes only the pin, and a copy of a pinned story is not pinned.
+        let mut actions = Vec::new();
+        chat.toggle_pin(id(&chat, "b"), &mut actions);
+        assert!(matches!(&actions[..], [Action::PinSession(s, true)] if s == "b"));
+        assert_eq!(chat.totals().pinned, 1);
+        let b_id = id(&chat, "b");
+        chat.find(b_id).unwrap().load = Load::Loading;
+        chat.session_loaded(b_id, Ok(b.clone()), &mut Vec::new());
+        assert!(chat.find(b_id).unwrap().pinned, "reading it keeps the pin, which may not be written yet");
+        let mut actions = Vec::new();
+        chat.duplicate(b_id, false, &mut actions);
+        assert!(matches!(&actions[..], [Action::SaveSession(s)] if !s.pinned && s.id != "b"));
+
+        // The open story goes with the rest; the pinned one and the new
+        // conversation in its place stay, in one write.
+        chat.open(id(&chat, "a"), &mut Vec::new());
+        let mut actions = Vec::new();
+        assert_eq!(chat.purge(true, &mut actions), 3, "a, c and the copy");
+        match &actions[..] {
+            [Action::DeleteSessions(ids)] => assert!(ids.len() == 3 && ids.iter().all(|i| i != "b")),
+            other => panic!("one deletion expected, got {} actions", other.len()),
+        }
+        let left: Vec<&str> = chat.conversations.iter().map(|c| c.session_id.as_str()).collect();
+        assert_eq!(left.len(), 2);
+        assert!(left.contains(&"b") && chat.current().is_fresh());
+
+        let mut actions = Vec::new();
+        assert_eq!(chat.purge(false, &mut actions), 1);
+        assert!(matches!(&actions[..], [Action::DeleteSessions(ids)] if ids == &["b"]));
+        assert!(chat.conversations.len() == 1 && chat.current().is_fresh(), "nothing saved is left");
+        let mut actions = Vec::new();
+        assert_eq!(chat.purge(false, &mut actions), 0);
+        assert!(actions.is_empty(), "nothing to write");
+    }
+
+    #[test]
     fn clear_starts_over() {
         let mut chat = new_chat();
         let job = start(&mut chat, "hi");
@@ -2976,7 +3067,7 @@ mod tests {
         chat.run_command(command, &mut actions);
         assert!(job.cancel.load(Ordering::Relaxed), "the running reply is stopped");
         assert!(
-            matches!(&actions[..], [Action::DeleteSession(_), Action::SaveSession(s)] if s.messages.is_empty() && s.player.is_some())
+            matches!(&actions[..], [Action::DeleteSessions(_), Action::SaveSession(s)] if s.messages.is_empty() && s.player.is_some())
         );
         assert!(chat.current().entries.is_empty() && chat.current().playable());
         assert!(chat.composer.text().is_empty());

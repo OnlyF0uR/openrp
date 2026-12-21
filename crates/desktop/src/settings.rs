@@ -1,5 +1,6 @@
 //! The settings, a modal with a page per section down its left:
-//! appearance, models, usage, the provider and data, and the app itself.
+//! appearance, models, usage, the stories kept (and clearing them out),
+//! the provider and data, and the app itself.
 
 use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
@@ -31,6 +32,17 @@ pub struct Totals {
     pub tokens: u64,
     /// Sessions with at least one message.
     pub sessions: usize,
+    /// Of those, the ones pinned.
+    pub pinned: usize,
+}
+
+/// Which saved chats and stories to delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purge {
+    /// All but the pinned.
+    Unpinned,
+    /// Every one.
+    All,
 }
 
 /// The settings pages, in list order.
@@ -40,12 +52,13 @@ enum Tab {
     Appearance,
     Models,
     Usage,
+    Stories,
     Provider,
     About,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [Self::Appearance, Self::Models, Self::Usage, Self::Provider, Self::About];
+    const ALL: [Self; 6] = [Self::Appearance, Self::Models, Self::Usage, Self::Stories, Self::Provider, Self::About];
 
     /// Its name, its icon, and what the page is for.
     fn label(self) -> (&'static str, char, &'static str) {
@@ -53,6 +66,12 @@ impl Tab {
             Self::Appearance => ("Appearance", icon::PALETTE, "How OpenRP looks, and how replies are shown."),
             Self::Models => ("Models", icon::SPARKLES, "Each story's model is picked in its Direction."),
             Self::Usage => ("Usage", icon::CHART, "Totals across every story saved on this device."),
+            Self::Stories => (
+                "Stories",
+                icon::ARCHIVE,
+                "The chats and stories saved on this device. Pin the ones you love from their menu in the sidebar: they stay \
+                 at its top, and here they can be kept while the rest go.",
+            ),
             Self::Provider => ("Provider", icon::PLUG, "Where replies come from. Your stories stay on this device."),
             Self::About => ("About", icon::INFO, "The version you run, and a newer one when you ask for it."),
         }
@@ -78,6 +97,10 @@ pub struct SettingsView {
     form: ProviderForm,
     /// How far updating the app has come.
     updater: Updater,
+    /// A deletion asked for, waiting to be confirmed.
+    armed: Option<Purge>,
+    /// How many the last deletion took.
+    purged: Option<usize>,
 }
 
 impl Default for SettingsView {
@@ -87,6 +110,8 @@ impl Default for SettingsView {
             scroll: Scroll::default(),
             form: ProviderForm::new("", None, Vec::new()),
             updater: Updater::default(),
+            armed: None,
+            purged: None,
         }
     }
 }
@@ -106,6 +131,19 @@ impl SettingsView {
     /// The new version could not be moved in: nothing changed.
     pub fn update_failed(&mut self, why: String) {
         self.updater = Updater::Failed(why);
+    }
+
+    /// The deletion confirmed on the Stories page took `count`.
+    pub fn purged(&mut self, count: usize) {
+        (self.armed, self.purged) = (None, Some(count));
+    }
+
+    /// Opens the Stories page, a deletion of the unpinned waiting for
+    /// its confirmation when `armed`.
+    #[cfg(test)]
+    pub fn show_stories(&mut self, armed: bool) {
+        self.tab = Tab::Stories;
+        self.armed = armed.then_some(Purge::Unpinned);
     }
 
     /// Opens the About page, where updates are.
@@ -137,8 +175,8 @@ impl SettingsView {
     /// Draws the settings over `view`. `utility` names the background
     /// model; `busy` says a reply is being written. Returns where that
     /// model's button is when it was clicked, to open the model menu there,
-    /// and whether the settings were left (the close button, or a click
-    /// outside them).
+    /// whether the settings were left (the close button, or a click
+    /// outside them), and a deletion of stories the user confirmed.
     #[allow(clippy::too_many_arguments, reason = "one argument per setting shown; a struct would only rename them")]
     pub fn draw(
         &mut self,
@@ -151,7 +189,7 @@ impl SettingsView {
         totals: Totals,
         busy: bool,
         actions: &mut Vec<Action>,
-    ) -> (Option<Rect>, bool) {
+    ) -> (Option<Rect>, bool, Option<Purge>) {
         let t = p.theme;
         let (card, mut leave) = modal(p, ui, view, SIZE, "settings");
 
@@ -173,6 +211,7 @@ impl SettingsView {
                 if ui.clicked(item) && !selected {
                     self.tab = tab;
                     self.scroll.reset();
+                    (self.armed, self.purged) = (None, None);
                 }
             }
             y += 38.0;
@@ -193,6 +232,7 @@ impl SettingsView {
         p.text(&about, x, area.y + 58.0 - offset, t.text_muted);
         let mut y = area.y + 58.0 - offset + about.height() + 26.0;
         let mut pick_utility = None;
+        let mut purge = None;
         // Theme cards and usage stats share a three-column grid.
         let card_w = ((width - 24.0) / 3.0).floor();
 
@@ -253,6 +293,9 @@ impl SettingsView {
                 }
                 y += 84.0;
             }
+            Tab::Stories => {
+                (y, purge) = self.draw_stories(p, ui, (x, y, width), totals);
+            }
             Tab::Provider => {
                 let inner = width - 32.0;
                 let form_h = self.form.height(p, inner);
@@ -284,7 +327,85 @@ impl SettingsView {
         if icon_button(p, ui, Rect::new(card.right() - 44.0, card.y + 14.0, 30.0, 30.0), icon::X, true) {
             leave = true;
         }
-        (pick_utility, leave)
+        if leave {
+            (self.armed, self.purged) = (None, None);
+        }
+        (pick_utility, leave, purge)
+    }
+
+    /// The Stories page from `y`: deleting the unpinned ones, or all, each
+    /// asked twice, as nothing brings them back. Returns where it ends and
+    /// a deletion confirmed.
+    fn draw_stories(
+        &mut self,
+        p: &mut Painter,
+        ui: &mut Ui,
+        (left, top, width): (f32, f32, f32),
+        totals: Totals,
+    ) -> (f32, Option<Purge>) {
+        let t = p.theme;
+        let unpinned = totals.sessions - totals.pinned.min(totals.sessions);
+        let mut y = heading(p, left, top, "Clear out");
+        let mut confirmed = None;
+        for (purge, glyph, title, count) in [
+            (Purge::Unpinned, icon::PIN, "Delete the unpinned", unpinned),
+            (Purge::All, icon::TRASH, "Delete everything", totals.sessions),
+        ] {
+            let line = Rect::new(left, y, width, ROW_H);
+            let detail = if self.armed == Some(purge) {
+                "Gone for good: this cannot be undone.".to_owned()
+            } else {
+                purge_detail(purge, count, totals.pinned)
+            };
+            row(p, line, glyph, title, &detail, 250.0);
+            if self.armed == Some(purge) {
+                let yes = control(line, 120.0);
+                let no = Rect::new(yes.x - 8.0 - 84.0, yes.y, 84.0, yes.h);
+                if button(p, ui, no, "Cancel", ButtonStyle::Secondary, true) {
+                    self.armed = None;
+                }
+                if button(p, ui, yes, &format!("Delete {}", group_digits(count as u64)), ButtonStyle::Danger, count > 0)
+                {
+                    confirmed = Some(purge);
+                }
+            } else {
+                let label = if purge == Purge::All {
+                    "Delete all".to_owned()
+                } else {
+                    format!("Delete {}", group_digits(count as u64))
+                };
+                if button(p, ui, control(line, 120.0), &label, ButtonStyle::Danger, count > 0) {
+                    (self.armed, self.purged) = (Some(purge), None);
+                }
+            }
+            y += ROW_H + 8.0;
+        }
+        y += 6.0;
+        let note = match self.purged {
+            Some(1) => "Deleted 1 chat or story.".to_owned(),
+            Some(n) => format!("Deleted {} chats and stories.", group_digits(n as u64)),
+            None => "Worlds, characters and personas are kept either way.".to_owned(),
+        };
+        let note = p.layout(&note, theme::TINY, Some(width));
+        p.text(&note, left, y, t.text_faint);
+        (y + note.height(), confirmed)
+    }
+}
+
+/// What deleting `purge` would take: `count` chats and stories, of which
+/// `pinned` are pinned.
+fn purge_detail(purge: Purge, count: usize, pinned: usize) -> String {
+    let n = |count: usize| group_digits(count as u64);
+    match (purge, count) {
+        (_, 0) if pinned > 0 => "Nothing to delete: every one is pinned.".to_owned(),
+        (_, 0) => "Nothing saved yet.".to_owned(),
+        (Purge::Unpinned, 1) if pinned == 0 => "The one chat or story saved.".to_owned(),
+        (Purge::Unpinned, 1) => format!("1 chat or story; the {} pinned stay.", n(pinned)),
+        (Purge::Unpinned, _) if pinned == 0 => format!("All {} chats and stories: none is pinned.", n(count)),
+        (Purge::Unpinned, _) => format!("{} chats and stories; the {} pinned stay.", n(count), n(pinned)),
+        (Purge::All, 1) => "The one chat or story saved.".to_owned(),
+        (Purge::All, _) if pinned == 0 => format!("All {} chats and stories.", n(count)),
+        (Purge::All, _) => format!("All {} chats and stories, the {} pinned too.", n(count), n(pinned)),
     }
 }
 
@@ -367,4 +488,19 @@ fn preview(p: &mut Painter, r: Rect, c: &Palette) {
     let composer = Rect::new(col.x, canvas.bottom() - 22.0, col.w, 16.0);
     p.bordered(composer, c.surface, 6.0, 1.0, c.border_strong);
     p.rect(Rect::new(composer.right() - 13.0, composer.y + 3.0, 10.0, 10.0), c.accent, 5.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Purge, purge_detail};
+
+    #[test]
+    fn deleting_says_what_goes_and_what_stays() {
+        assert_eq!(purge_detail(Purge::Unpinned, 0, 2), "Nothing to delete: every one is pinned.");
+        assert_eq!(purge_detail(Purge::All, 0, 0), "Nothing saved yet.");
+        assert_eq!(purge_detail(Purge::Unpinned, 1, 1), "1 chat or story; the 1 pinned stay.");
+        assert_eq!(purge_detail(Purge::Unpinned, 1200, 3), "1,200 chats and stories; the 3 pinned stay.");
+        assert_eq!(purge_detail(Purge::All, 5, 2), "All 5 chats and stories, the 2 pinned too.");
+        assert_eq!(purge_detail(Purge::All, 5, 0), "All 5 chats and stories.");
+    }
 }
