@@ -14,7 +14,12 @@ cargo clippy --workspace --all-targets
 - **Two ways to play**, both from **Home** (the **+** over the sidebar's list, or Ctrl/Cmd+N): a
   **chat** with one character, or a **story** in a world with a whole cast. Home shows your
   characters as portraits (starred ones, then those you chatted with lately) and your worlds as
-  pictures; a click starts. With an empty library it offers to create the first, or import a card.
+  pictures; a click starts. Above them is the way back into whatever you played last: its picture,
+  who is there and its last words, a click from where you left it.
+- **Someone to start with**: until your library holds someone of your own, Home offers people to
+  chat with (a lighthouse keeper, a vampire archivist, a smuggler, a detective, a hedge witch…) and
+  worlds to play with their cast, written for the app. A click adds them to the library, portrait
+  and all, where they are yours to edit, export or delete, and begins.
 - **Chats with a character**: one-on-one, like Character.AI. Clicking a character (on Home, on the
   Characters page, or **Chat** in their form, or "Chat with …" in Spotlight) opens your latest chat
   with them, or starts one. It begins at once as your starred persona (or your only one), with their
@@ -59,7 +64,9 @@ cargo clippy --workspace --all-targets
   it and clicking a character chats with them; **Edit** shows on hover. A character's form
   has **Generate**: the AI writes a name and a short description from whatever name or idea you
   typed (or anyone, if blank), for you to review and save; **Chat**; and **Play**, which asks
-  which world to meet them in.
+  which world to meet them in. A world without a picture gets one: a landscape the app paints
+  from what its description speaks of (peaks, forest, sea, dunes, a city, space), the same every
+  time.
 - **More than a description, out of sight until wanted**: under the description, sections open
   on click. A character's **Greetings**: their first message, which opens a story they are in
   before anyone writes, and alternates to swipe to with **‹ ›** (`{{user}}` and `{{char}}`
@@ -108,7 +115,7 @@ cargo clippy --workspace --all-targets
   a hue strip and a hex field; **Auto** goes back to the name's. A colour too dark or too light
   to read on the scheme is shown lighter or deeper. Characters cast into a story, stored back
   into the library or played as a persona keep their colour. Your messages show as your
-  character's bubble too. Bubbles fade in as they are written, and the
+  character's bubble too, on the right. Bubbles fade in as they are written, and the
   portrait of whoever is speaking glows; a scene change shows as a centred scene card, and an
   arrival or departure as a small note between them. Newcomers come in only when your message
   refers to someone not cast yet, or when nobody is in the scene (then the one character the
@@ -133,6 +140,20 @@ cargo clippy --workspace --all-targets
   follows answers something you never said or did. The cut is what is saved, shown (even while
   it streams) and read back, so the model never sees itself having done it. A call cut to
   nothing shows nothing, and the model is asked again.
+- **Minds of their own**: with what they say, characters may note what they feel and want just
+  now and do not say. It comes back to the model every turn, so a grudge or a crush outlives the
+  scene it began in, and the cast panel shows it in italics under their name (Settings ›
+  Appearance › **Thoughts** hides it, if you would rather find out). A reply undone takes its
+  changes of mind with it.
+- **Steer**: in the composer's toolbar, ways to move a story on without writing for your
+  character: **Carry on without me** (`/go`), **Let time pass** (`/skip`), **Something
+  unexpected** (`/twist`), **Someone arrives** (`/arrive`, in a story). Each is sent as an
+  instruction out of character. **Give me ideas** (`/ideas`) has the AI suggest three things you
+  could do next, over the composer; one clicked is typed there, to change and send. **Roll dice**
+  (`/roll 2d6+3 to climb the wall`): the app rolls, not the model, and the story takes the result
+  as it fell.
+- **Branch**: from any of your turns, a copy of the story up to there, its cast, scene and
+  memories as they stood, to see where else it could go.
 - **Names that hold**: models are loose with names, so a name finds its character ignoring
   case and punctuation, by a name they had before, or by part of their name when only one
   character fits ("Rex" for "Captain Rex"); the model is then told the name to use. Letters of
@@ -155,6 +176,15 @@ cargo clippy --workspace --all-targets
   your direction, then one line on what to do now) is sent after your latest message as the
   story state, and never saved. A reply's calls go back together, then their results, as the
   model made them (Gemini refuses a step split by its results).
+- **What the AI reads**: click the token count in the header to see what the next request is made
+  of (rules, world and cast, conversation, memories, scene and direction) against the size at
+  which the story is summarised, and how much of the last one the provider served from its cache.
+- **Nothing is lost to a summary**: once turns are summarised, those that fit the moment (by the
+  words they share with it, rare ones counting most) are quoted back to the model from the full
+  history, so a stranger from chapter one is recognised in chapter nine. With many memories, only
+  those that fit are sent. All of it is worked out in the app: no extra request, no embeddings.
+- **No worn-out phrases**: words a character keeps coming back to ("a breath she didn't know she
+  was holding") are counted over the latest replies, and the model is told which to let rest.
 - **Arrow keys**: with nothing typed, ← and → swipe the last reply (or the greeting, before you
   write); → past the last one asks for a new one.
 - **Edit, Regenerate, swipes, Delete**: hovering a turn (your message and everything that
@@ -172,8 +202,8 @@ cargo clippy --workspace --all-targets
 - **Reliable replies**: dropped connections, rate limits and server errors are retried
   automatically (as long as the server's `Retry-After` asks, if it does); TLS and certificate
   failures are shown at once. When a conversation outgrows the model's context, the model
-  summarises it (at three quarters of its window, and at 64k tokens at most, as a long
-  history costs every reply and dilutes the model's attention), for a story as a story-so-far (events, where each character stands, how they
+  summarises it (at three quarters of its window, and at 64k tokens at most unless
+  Settings › Models › **Memory span** says otherwise, as a long history costs every reply and dilutes the model's attention), for a story as a story-so-far (events, where each character stands, how they
   speak, open threads), and carries on from the summary with the latest turns still word for
   word, so the characters keep their voices (the full history stays visible). A model that
   answers in plain text instead of through the characters is asked once more, then told to
@@ -207,12 +237,15 @@ cargo clippy --workspace --all-targets
   default), kept by the story: it takes the latest pick at its first prompt (a story from before
   stories kept a model, at its next), and uses the latest pick while the provider no longer offers
   its own. Then
-  **Creativity** (Grounded, Balanced, Vivid, Wild) and **Length** (Short, Medium, Long), each sent
+  **Creativity** (Grounded, Balanced, Vivid, Wild), **Pace** (Slow burn, Natural, Eventful) and
+  **Length** (Short, Medium, Long), each sent
   as an instruction, and a note with your guidance for the whole story (tone, pacing, limits), all
   sent last in every request. Creativity also sets the sampling temperature on providers that take
   one (Grounded 0.6, Vivid 1.1, Wild 1.25; Balanced leaves the model's own); Claude's current
   models refuse a temperature, so there it works through the instruction alone, and so it does for
-  a model whose listed parameters leave temperature out. To speak out of character, press **OOC** in the
+  a model whose listed parameters leave temperature out. Above 1.0, a `min_p` of 0.05 goes with it
+  where the model lists it (or the server is on this computer), which cuts the nonsense high
+  temperatures bring. To speak out of character, press **OOC** in the
   composer's toolbar (out of character): everything you type or dictate after the caret from then on
   is your instruction, shown grey; pressed when nothing follows it (before you start, or
   after you finish), the whole message is. Text in parentheses is out of character too, anywhere
@@ -247,7 +280,7 @@ cargo clippy --workspace --all-targets
   again. A world's private comment and star are not written into the file. A file from a newer
   version of the app is refused rather than half read.
 - **Slash commands** in the composer, completed as you type (Tab completes, Enter runs, Esc
-  dismisses): `/continue` (in a chat), `/impersonate`, `/note`, `/memory`, `/memorize`,
+  dismisses): `/go`, `/skip`, `/twist`, `/arrive`, `/ideas`, `/roll`, `/continue` (in a chat), `/impersonate`, `/note`, `/memory`, `/memorize`,
   `/duplicate`, `/frame`, and `/clear`, which deletes the open story and starts it over in the
   same world, cast and note.
 - **Emoji and CJK**: colour emoji (Twemoji), and Chinese, Japanese and Korean text through the
@@ -256,27 +289,36 @@ cargo clippy --workspace --all-targets
   window, double-click it to maximize; on Windows and Linux with its own minimize, maximize and
   close buttons, and the window's edges resize it; macOS keeps its traffic lights). Below it the
   sidebar and the cast panel sit on the window, and the page floats between them on a rounded
-  canvas; on a dark scheme a story's world (or a chat partner's portrait) tints the top of it. The
+  canvas. Behind a story lies its world's picture (behind a chat, a landscape in its character's
+  colour), fading into the page, and the weather its scene speaks of falls through it: rain, a
+  storm with its lightning, snow, fog, embers, petals, stars, motes of dust in the light. It moves slowly, and only while the
+  window is in front and in use (it settles when you leave it be); **Atmosphere** in the settings holds it still or turns it off. The
   sidebar lists the library (Worlds, Characters, Personas) and under it every chat (their face)
   and story (its world's picture), the pinned first; import, search and Home are icons over them, the
-  settings an icon at its foot. Three schemes:
-  **Black** (the default), **White**, and **Amber**, a warm cream that is light but easy on the
-  eyes, with little blue in it. Icons are Lucide's.
+  settings an icon at its foot. Five schemes:
+  **Black** (the default), **Midnight** (deep blue), **Velvet** (plum), **White**, and **Amber**, a
+  warm cream that is light but easy on the eyes, with little blue in it. A story shows as
+  **bubbles**, or as a **novel**: a page of prose with each speaker's name in their colour. Its
+  typeface (serif or sans) and size are yours too. Icons are Lucide's.
 - **Story titles**: a story or chat is named after its first prompt; click its title in the header
   to type another (Enter or a click elsewhere keeps it, Esc drops it).
 - **Settings**, a window over the page (Ctrl/Cmd+, or the cog; Esc, its cross or a click
-  outside closes it) with a page per section: Appearance (Black, White and Amber schemes, reasoning display),
+  outside closes it) with a page per section: Appearance (the scheme; a story's
+  layout, typeface, text size, atmosphere and thoughts; reasoning display),
   Models (a **background model** for memory reviews, summaries and generated characters: a
   cheaper one saves money, and summaries stay on the story's model when it holds less
-  context), Usage totals, Stories (deleting the unpinned ones, or all), and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
+  context; and the **memory span**, how many tokens of a story are sent word for word), Usage totals, Stories (deleting the unpinned ones, or all), and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
   key in use; the data folder).
 - **Anthropic or any OpenAI-compatible provider**: until one is set, the app asks for its base
   URL and API key (left empty for a local server that needs none), with presets for Anthropic,
   OpenRouter, Cloudflare (its `ACCOUNT_ID` selected, to paste over), Inworld, OpenAI, Gemini and Ollama.
   Every provider used before stays saved with its key and is listed above the form: **Use**
   switches to it, × forgets it. An address on `api.anthropic.com` is spoken to with
-  Anthropic's Messages API, which caches the system prompt and the story so far and shows
+  Anthropic's Messages API, which caches the system prompt (for an hour, so a slow turn finds it
+  still there) and the story so far, and shows
   Claude's summarized thinking when an effort is picked; every other one with Chat Completions.
+  OpenRouter's prices are read from its list, reasoning is asked for in its own words (so it works
+  for every model that thinks), and Claude's prompts are cached there as on Anthropic's own API.
   Cloudflare's AI Gateway (`https://api.cloudflare.com/client/v4/accounts/<account>/ai/v1`,
   with a Cloudflare API token as the key) takes any of its endpoints. Claude (`anthropic/…`
   models) always speaks Messages at `/ai/v1/messages`, with prompt caching; other models speak
@@ -342,7 +384,13 @@ cargo clippy --workspace --all-targets
   soft shadows, gradients, glyphs and images are all quads, drawn with one draw call per frame.
   The same pipeline draws offscreen for `chat/snapshot.rs`, which saves screens in every scheme
   as PNGs to look at the design:
-  `OPENRP_SNAPSHOTS=<folder> cargo test -p openrp snapshots -- --ignored`.
+  `OPENRP_SNAPSHOTS=<folder> cargo test -p openrp snapshots -- --ignored`
+  (`OPENRP_SCHEMES=black,white`, `OPENRP_SCENES=story,home` and `OPENRP_SCALE=2` narrow it down).
+- `scenery.rs`: the pictures the app paints: landscapes from a description and people in
+  silhouette, by seeded noise, on the image workers. A path starting `scenery:` names one, so they
+  go through the same atlas as files. `look.rs`: how a story is shown, and the weather in a scene's
+  words; the weather itself is one quad kind in the shader. `starters.rs`: who and where a new
+  library starts with.
 - `logo.rs`: the app's mark, the letters RP, as an outline drawn through the glyph atlas at any
   size (`Painter::logo`). The app icon (`assets/icon/`) and the logo in `branding/` are that
   mark on a dark tile, drawn again with
@@ -377,7 +425,9 @@ cargo clippy --workspace --all-targets
   `create_character`, `update_character` and `remember` tools, how they show, and parsing
   their arguments while they stream; `chat/names.rs`: telling characters apart by name;
   `chat/turns.rs`: editing, regenerating, swiping (replies and greetings) and deleting turns;
-  `chat/impersonate.rs`: Write for me; `chat/export.rs`: stories as text;
+  `chat/impersonate.rs`: Write for me, and ideas; `chat/steer.rs`: Steer; `chat/dice.rs`: rolls;
+  `chat/recall.rs`: finding what fits the moment (BM25); `chat/echo.rs`: worn-out phrases;
+  `chat/context.rs`: what the AI reads; `chat/export.rs`: stories as text;
   `chat/notice.rs`: notices; `chat/history.rs`: the pages gone back and forward between.
 - `form.rs`: text fields for forms (focus, selection, keys).
 - `platform.rs`: OS integration (browser, file manager, the native open and save dialogs).
@@ -411,12 +461,13 @@ The packaging files are in `packaging/`.
 The first time the app starts, it asks for the provider's base URL and API key. Everything
 lives in `~/.openrp/`:
 
-- `config.toml`: the provider's base URL and key, the latest picked model and reasoning effort (for new stories), the background model, how reasoning shows, colour scheme, the window's
+- `config.toml`: the provider's base URL and key, the latest picked model and reasoning effort (for new stories), the background model, how reasoning shows, colour scheme,
+  how stories look (`look`), the memory span (`memory_span`), the window's
   size and the zoom. Lines a newer version added are kept as they are, and so is a line edited
   by hand that cannot be read: only its setting falls back to the default, and the app says so.
 - `sessions/<id>.json`: one file per story or chat (`mode`: a chat's cast is the one character
   it is with), with its world, your character, its cast (copies),
-  its scene, memories, model and effort, whether it is pinned, and direction (creativity, length, note), each reply's tool calls, and each reply's tokens and cost at the
+  its scene, memories, model and effort, whether it is pinned, and direction (creativity, pace, length, note), each reply's tool calls, and each reply's tokens and cost at the
   prices of the time. `.index.json` next to them holds titles, totals, pins, and who a chat is with and
   its latest words, so startup reads only the index; a session's messages load when it is opened.
 - `worlds/<id>.json`, `characters/<id>.json` and `personas/<id>.json`: one file per world,
