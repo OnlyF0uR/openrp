@@ -247,6 +247,12 @@ impl Chat {
                 content.footer = vec!["Cancel"];
                 content
             }
+            Menu::Steer => {
+                let items = self.steps().into_iter().map(|(_, item)| item).collect();
+                content(self.menu_anchor, 300.0, false, ("Steer the story", ""), items)
+            }
+            // Drawn by `draw_context`.
+            Menu::Context => Content::default(),
             Menu::UtilityModel => {
                 let same =
                     MenuItem { selected: self.utility_model.is_none(), ..MenuItem::new("Same as the story", "") };
@@ -289,6 +295,10 @@ impl Chat {
         } else {
             (0..content.items.len()).collect()
         };
+        if menu == Menu::Context {
+            self.draw_context(p, ui);
+            return;
+        }
         if menu.picker() {
             match self.draw_picker(p, ui, &content, &rows, fresh) {
                 Some(Picked::Row(row)) => {
@@ -404,6 +414,12 @@ impl Chat {
                     self.run_command(*command, actions);
                 }
             }
+            Menu::Steer => {
+                if let Some((command, _)) = self.steps().get(index) {
+                    self.apply_command(*command, actions);
+                }
+            }
+            Menu::Context => {}
             Menu::CastLibrary => self.library_menu_picked(index, actions),
             Menu::Member(member) => self.member_menu_picked(member, index, actions),
             Menu::Session(id) => match index {
@@ -710,7 +726,11 @@ impl Chat {
             p.rect(row, fade(t.hover, hover), theme::RADIUS_SM);
 
             let centre = |layout: &TextLayout| row.y + (row.h - layout.height()) * 0.5;
-            let label_x = row.x + 24.0;
+            if let Some(glyph) = item.glyph {
+                let ink = mix(t.text_faint, t.text, hover);
+                icon::draw(p, glyph, (row.x + 13.0, row.y + row.h * 0.5), 14.0, ink);
+            }
+            let label_x = row.x + if item.glyph.is_some() { 30.0 } else { 24.0 };
             if item.selected {
                 p.mark_centered("✓", theme::SMALL, Rect::new(row.x + 4.0, row.y, 16.0, row.h), t.accent);
             }

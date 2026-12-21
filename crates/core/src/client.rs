@@ -38,6 +38,11 @@ pub struct Client {
     /// Whether the provider is Google's Gemini API, whose models want their
     /// thought signatures back with every call of the current turn.
     pub(crate) google: bool,
+    /// Whether the provider is `OpenRouter`, which passes cache breakpoints
+    /// on to the models that want them.
+    pub(crate) openrouter: bool,
+    /// Whether the provider runs on this machine or the local network.
+    local: bool,
 }
 
 impl std::fmt::Debug for Client {
@@ -130,6 +135,37 @@ impl Model {
         self.supported_parameters.is_empty() || self.supported_parameters.iter().any(|p| p == "temperature")
     }
 
+    /// Whether the model's server lists `min_p` among what it takes.
+    #[must_use]
+    pub fn takes_min_p(&self) -> bool {
+        self.supported_parameters.iter().any(|p| p == "min_p")
+    }
+
+    /// One entry of a server's model list; `None` when it names no model.
+    /// Prices also come as `OpenRouter` lists them (`pricing`: USD per
+    /// token, as text), and a model that takes `reasoning` without naming
+    /// its efforts gets the three every such model is offered with there.
+    fn listed(entry: &Value) -> Option<Self> {
+        let mut model: Self = serde_json::from_value(entry.clone()).ok()?;
+        let price = |key: &str| {
+            let price = entry.pointer(&format!("/pricing/{key}"))?;
+            let price = price.as_f64().or_else(|| price.as_str()?.parse().ok())?;
+            // `-1` stands for a price that varies (a router's).
+            // Rounded, as `0.0000003` a token is not quite 0.3 a million.
+            (price.is_finite() && price >= 0.0).then(|| (price * 1e10).round() / 1e4)
+        };
+        if model.input_cost_per_million == 0.0 && model.output_cost_per_million == 0.0 {
+            model.input_cost_per_million = price("prompt").unwrap_or(0.0);
+            model.output_cost_per_million = price("completion").unwrap_or(0.0);
+            model.cache_read_cost_per_million = model.cache_read_cost_per_million.or(price("input_cache_read"));
+            model.cache_write_cost_per_million = model.cache_write_cost_per_million.or(price("input_cache_write"));
+        }
+        if model.reasoning_levels.is_empty() && model.supported_parameters.iter().any(|p| p == "reasoning") {
+            model.reasoning_levels = ["low", "medium", "high"].map(str::to_owned).to_vec();
+        }
+        (!model.id.is_empty()).then_some(model)
+    }
+
     /// Cost in USD of a response with the given token counts, pricing cached
     /// prompt tokens the way the server bills them.
     #[must_use]
@@ -179,7 +215,9 @@ impl Client {
             None => base.to_owned(),
         };
         let google = on("generativelanguage.googleapis.com");
-        Self { agent, base, token: api_key, anthropic, cloudflare, google }
+        let openrouter = on("openrouter.ai");
+        let local = host.is_some_and(local);
+        Self { agent, base, token: api_key, anthropic, cloudflare, google, openrouter, local }
     }
 
     /// Lists the available chat models.
@@ -189,7 +227,7 @@ impl Client {
     pub fn models(&self) -> Result<Vec<Model>> {
         #[derive(Deserialize)]
         struct Body {
-            data: Vec<Model>,
+            data: Vec<Value>,
         }
         // ponytail: Cloudflare lists no models (`GET /ai/v1/models` is a 405),
         // so their names are typed; read its list once cloudflare/ai#549 adds one.
@@ -203,7 +241,15 @@ impl Client {
         }
         let response = self.authorize(self.agent.get(format!("{}/models", self.base))).call()?;
         let body: Body = read_json(response)?;
-        Ok(body.data)
+        // An entry that does not read as a model costs only itself.
+        Ok(body.data.iter().filter_map(Model::listed).collect())
+    }
+
+    /// Whether the provider runs on this machine or the local network: a
+    /// server of the user's own, whose samplers are theirs to set.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.local
     }
 
     /// Whether replies from `model` use Messages: every model on Anthropic
@@ -236,6 +282,16 @@ impl Client {
             Some(token) => request.header("Authorization", format!("Bearer {token}")),
             None => request,
         }
+    }
+}
+
+/// Whether `host` is this machine or one on the local network, by its name.
+fn local(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_private(),
+        // `[` begins an IPv6 address; one typed by hand is the loopback.
+        Err(_) => host == "localhost" || host.rsplit('.').next() == Some("local") || host.starts_with('['),
     }
 }
 
@@ -317,7 +373,7 @@ pub(crate) fn parse_error_body(text: &str) -> (Option<String>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Model, RAW_ERROR_CHARS, parse_error_body, parse_retry_after, unparsed_error};
+    use super::{Client, Model, RAW_ERROR_CHARS, parse_error_body, parse_retry_after, unparsed_error};
     use crate::Usage;
 
     #[test]
@@ -338,6 +394,45 @@ mod tests {
             Usage { input_tokens: 1_000_000, output_tokens: 0, cached_tokens: 600_000, cache_write_tokens: 100_000 };
         assert!((cached.cost(usage) - (0.6 + 0.12 + 0.25)).abs() < 1e-9);
         assert_eq!(cached.context_window, 1_000_000);
+    }
+
+    #[test]
+    fn model_lists_are_read_as_openrouter_writes_them() {
+        let entry = serde_json::json!({
+            "id": "anthropic/claude", "name": "Claude", "context_length": 200_000,
+            "pricing": { "prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.0000003", "request": "0" },
+            "supported_parameters": ["reasoning", "min_p", "temperature"],
+        });
+        let model = Model::listed(&entry).unwrap();
+        assert!(
+            (model.input_cost_per_million - 3.0).abs() < 1e-9 && (model.output_cost_per_million - 15.0).abs() < 1e-9
+        );
+        assert_eq!(model.cache_read_cost_per_million, Some(0.3));
+        assert_eq!((model.cache_write_cost_per_million, model.context_window), (None, 200_000));
+        assert_eq!(model.reasoning_levels, ["low", "medium", "high"]);
+        assert!(model.takes_min_p() && model.takes_temperature());
+        // A router's price varies: none is shown.
+        let auto = serde_json::json!({ "id": "auto", "pricing": { "prompt": "-1", "completion": "-1" } });
+        assert!(Model::listed(&auto).is_some_and(|m| m.input_cost_per_million == 0.0));
+        for bad in [serde_json::json!({}), serde_json::json!("m"), serde_json::json!({ "id": "" })] {
+            assert!(Model::listed(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn local_servers_are_known_by_their_address() {
+        for url in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8080",
+            "http://192.168.1.20:1234/v1",
+            "http://[::1]:80",
+            "http://rig.local/v1",
+        ] {
+            assert!(Client::new(url, None).is_local(), "{url}");
+        }
+        for url in ["https://openrouter.ai/api/v1", "https://8.8.8.8/v1", "https://localhost.example.com/v1", ""] {
+            assert!(!Client::new(url, None).is_local(), "{url}");
+        }
     }
 
     #[test]

@@ -430,6 +430,8 @@ mod tests {
             utility_model: Some("gemma".into()),
             window: Some("1200x800 maximized".into()),
             zoom: Some("120".into()),
+            look: Some("novel large".into()),
+            memory_span: Some("32000".into()),
             extra: Vec::new(),
         };
         assert_eq!(Config::parse(&config.serialize()).0, config);

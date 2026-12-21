@@ -137,6 +137,8 @@ pub enum WorkerEvent {
     /// The portrait picker closed: the name of the copied-in file, `None`
     /// when cancelled, or why it failed.
     PortraitPicked(Result<Option<String>, String>),
+    /// A starter's records are ready to join the library.
+    StarterMade(crate::starters::Made),
     /// Character cards were read: the characters (portraits copied in)
     /// and, for each file that could not be, why.
     CardsImported {
@@ -233,6 +235,9 @@ pub enum Action {
     PickPortrait,
     /// Ask for character cards (PNG or JSON) and read them in.
     ImportCards,
+    /// Add a starter to the library, painting its portraits, then begin
+    /// with it.
+    AddStarter(crate::starters::Pick),
     /// Ask for a lorebook and read its entries, for the open form.
     ImportLore,
     /// Ask where to save a character card and write it: a PNG made from
@@ -882,6 +887,7 @@ impl App {
                 chat.library_loaded(worlds, characters, personas, portraits);
             }
             (WorkerEvent::PortraitPicked(result), Screen::Chat(chat)) => chat.portrait_picked(result),
+            (WorkerEvent::StarterMade(made), Screen::Chat(chat)) => chat.starter_made(made, &mut actions),
             (WorkerEvent::CardsImported { characters, errors }, Screen::Chat(chat)) => {
                 chat.cards_imported(characters, errors, &mut actions);
             }
@@ -936,6 +942,9 @@ impl App {
                     tools: &specs,
                     tool_choice: job.tool_choice,
                     temperature: job.temperature,
+                    // A raised temperature lets unlikely words in; this
+                    // keeps out the ones that make no sense.
+                    min_p: job.temperature.filter(|t| *t > 1.0 && (job.takes_min_p || client.is_local())).map(|_| 0.05),
                 };
                 let result = client.stream_response(&request, &job.cancel, |event| {
                     let _ = proxy.send_event(WorkerEvent::Stream { conversation, stream, event });
@@ -1061,6 +1070,19 @@ impl App {
                     return;
                 };
                 self.spawn(move |_, _| import_cards(&portraits));
+            }
+            Action::AddStarter(pick) => {
+                let Some(Store { portraits, .. }) = self.library.clone() else {
+                    return;
+                };
+                self.spawn(move |_, _| {
+                    let (made, problems) =
+                        crate::starters::make(pick, |png| portraits.add(png).map_err(|e| e.to_string()));
+                    for problem in problems {
+                        log::error(format!("could not save a starter's portrait: {problem}"));
+                    }
+                    WorkerEvent::StarterMade(made)
+                });
             }
             Action::ImportLore => self.spawn(|_, _| {
                 let picked =
@@ -1689,6 +1711,7 @@ fn forced_call(
         tools: &[ToolSpec { name, description, parameters: &parameters }],
         tool_choice: Some(ToolChoice::Function(name)),
         temperature: None,
+        min_p: None,
     };
     let (mut made, mut used) = (None, Usage::default());
     client.stream_response(&request, cancel, |event| {

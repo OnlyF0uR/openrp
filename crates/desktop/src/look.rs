@@ -248,7 +248,7 @@ impl Weather {
                 word == sign && !denied && !over
             })
         };
-        SIGNS.iter().find(|(_, signs)| signs.iter().any(|s| told(&s))).map(|(weather, _)| *weather)
+        SIGNS.iter().find(|(_, signs)| signs.iter().any(&told)).map(|(weather, _)| *weather)
     }
 
     /// Its number in the shader.

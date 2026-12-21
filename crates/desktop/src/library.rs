@@ -402,6 +402,24 @@ pub fn first_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
+/// What a row or card says under `name` of their `description`: its first
+/// line, without the name it already shows, or the `is` or `are` after it.
+#[must_use]
+pub fn summary(name: &str, description: &str) -> Option<String> {
+    let line = first_line(description)?;
+    let first = name.split_whitespace().next().unwrap_or_default();
+    let rest = [name, first]
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .find_map(|n| line.strip_prefix(n)?.strip_prefix(' '))
+        // "Mira Vale runs": the first name alone would leave the last.
+        .filter(|rest| rest.starts_with(char::is_lowercase));
+    let Some(rest) = rest else { return Some(line.to_owned()) };
+    let rest = ["is ", "are "].iter().find_map(|verb| rest.strip_prefix(verb)).unwrap_or(rest);
+    let mut chars = rest.chars();
+    Some(chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect())
+}
+
 /// A name field limited to one line of [`NAME_LIMIT`] chars.
 #[must_use]
 pub fn name_editor(text: &str) -> Editor {
@@ -962,6 +980,20 @@ impl LibraryView {
         }
     }
 
+    /// Adds what a starter became ([`crate::starters`]), but for whoever is
+    /// here already.
+    pub fn add_starter(&mut self, characters: Vec<Character>, world: Option<World>, actions: &mut Vec<Action>) {
+        // The first of them ends up listed first.
+        for character in characters.into_iter().rev() {
+            if self.get(Kind::Character, &character.id).is_none() {
+                self.put(Kind::Character, Record::from(character), actions);
+            }
+        }
+        if let Some(world) = world.filter(|w| self.get(Kind::World, &w.id).is_none()) {
+            self.put(Kind::World, Record::from(world), actions);
+        }
+    }
+
     /// Adds `world`, which came with an imported story, to the library.
     pub fn add_world(&mut self, world: World, actions: &mut Vec<Action>) {
         let mut record = Record::from(World { version: World::VERSION, ..world });
@@ -1465,12 +1497,12 @@ impl LibraryView {
             let mut name = p.layout(&record.name, theme::LABEL, None);
             name.truncate(p.fonts, text_w);
             p.text(&name, band.x + 12.0, band.y + 11.0, t.on_scrim);
-            let summary = if record.comment.is_empty() {
-                first_line(&record.description).unwrap_or("No description yet")
+            let told = if record.comment.is_empty() {
+                summary(&record.name, &record.description).unwrap_or_else(|| "No description yet".to_owned())
             } else {
-                record.comment.as_str()
+                record.comment.clone()
             };
-            let mut summary = p.layout(summary, theme::SMALL, None);
+            let mut summary = p.layout(&told, theme::SMALL, None);
             summary.truncate(p.fonts, text_w);
             p.text(&summary, band.x + 12.0, band.y + 13.0 + name.height(), fade(t.on_scrim, 0.72));
             let border = if hovered { mix(t.border_strong, t.accent, 0.5 * hover) } else { t.border };
@@ -2155,6 +2187,18 @@ fn header(p: &mut Painter, area: Rect, title: &str, title_x: f32, title_right: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summaries_do_not_repeat_the_name() {
+        let of = |name, text| summary(name, text).unwrap_or_default();
+        assert_eq!(of("Oskar Finch", "\nOskar Finch finds people.\nMore."), "Finds people.");
+        assert_eq!(of("Brick", "Brick is the engineer."), "The engineer.");
+        assert_eq!(of("Mira Vale", "Mira keeps lanterns."), "Keeps lanterns.");
+        assert_eq!(of("Mira Vale", "Mira Ashe is another."), "Mira Ashe is another.");
+        assert_eq!(of("Élan", "Élan éclaire"), "Éclaire");
+        assert_eq!(of("", "A hunter."), "A hunter.");
+        assert_eq!(summary("Oren", " \n "), None);
+    }
 
     #[test]
     fn saving_and_deleting_records() {

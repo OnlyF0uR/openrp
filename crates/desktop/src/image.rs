@@ -165,6 +165,21 @@ pub fn thumbnail(key: &ImageKey) -> Result<Vec<u8>, String> {
     Ok(orient(small, tw, th, orientation))
 }
 
+/// Encodes straight-alpha RGBA, `w` by `h`, as a PNG.
+///
+/// # Errors
+/// `rgba` does not hold that many pixels.
+pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
 /// Decodes a PNG, JPEG or WebP to straight-alpha RGBA, with its EXIF
 /// orientation (1 when absent; only JPEG's is read).
 fn decode(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32, u8), String> {

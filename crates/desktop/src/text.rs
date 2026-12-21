@@ -368,6 +368,34 @@ impl TextLayout {
         line.width = x + advance;
     }
 
+    /// Keeps the first `lines` lines of a layout wrapped at `max_width`
+    /// logical pixels, ending the last with an ellipsis if any were cut.
+    pub fn clamp(&mut self, fonts: &Fonts, lines: usize, max_width: f32) {
+        if self.lines.len() <= lines || lines == 0 {
+            return;
+        }
+        self.lines.truncate(lines);
+        let line = &mut self.lines[lines - 1];
+        let (start, end) = (line.start as usize, line.end as usize);
+        self.glyphs.truncate(end);
+        let Some(last) = self.glyphs[start..].last().copied() else {
+            return;
+        };
+        let (font, index) = fonts.resolve(self.runs[usize::from(last.run)].font, '…', None);
+        let face = fonts.face(font);
+        let advance = face.advance(index) * last.px / face.units_per_em();
+        let max = max_width * self.scale;
+        while self.glyphs.len() > start
+            && self.glyphs.last().is_some_and(|g| g.x + g.advance + advance > max || g.space)
+        {
+            self.glyphs.pop();
+        }
+        let x = self.glyphs[start..].last().map_or(0.0, |g| g.x + g.advance);
+        self.glyphs.push(Glyph { index, font, x, advance, byte: line.byte_end, space: false, ..last });
+        line.end = self.glyphs.len() as u32;
+        line.width = x + advance;
+    }
+
     /// Caret position for byte offset `byte`: `(x, y)` of the caret's top
     /// in logical pixels relative to the layout origin.
     #[must_use]
@@ -744,6 +772,23 @@ mod tests {
 
     fn layout(text: &str, width: Option<f32>) -> TextLayout {
         TextLayout::new(&Fonts::load(), text, Style::regular(16.0), width, 1.0)
+    }
+
+    #[test]
+    fn clamped_layouts_end_in_an_ellipsis() {
+        let fonts = Fonts::load();
+        let text = "one two three four five six seven eight nine ten";
+        let mut l = layout(text, Some(100.0));
+        let (whole, line) = (l.line_count(), l.line_height());
+        assert!(whole > 2);
+        l.clamp(&fonts, 2, 100.0);
+        assert_eq!((l.line_count(), l.height()), (2, line * 2.0));
+        assert!(l.width() <= 100.0);
+        let mut short = layout("one", Some(100.0));
+        let before = short.width();
+        short.clamp(&fonts, 2, 100.0);
+        assert!((short.width() - before).abs() < f32::EPSILON, "nothing cut, nothing added");
+        layout("", Some(100.0)).clamp(&fonts, 0, 100.0);
     }
 
     #[test]

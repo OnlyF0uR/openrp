@@ -12,6 +12,9 @@
 //!   request (what happened to them stays in the turns, the summaries and
 //!   the memories). A non-empty `scene` (required, so the model weighs
 //!   it every turn) sets where the story is now and what it is like there.
+//!   Optional `minds` note what characters privately feel and want now,
+//!   kept on the cast ([`CastMember::mind`]) and sent with the story state,
+//!   so a mood outlives the reply that started it.
 //!   Stories saved before `messages` call the field `lines`; both are read.
 //!   The user's character is never the model's to play: a call is cut where
 //!   it starts writing for them, in what is kept and shown (see [`run`]).
@@ -61,6 +64,8 @@ pub const UPDATE_CHARACTER: &str = "update_character";
 pub const REMEMBER: &str = "remember";
 /// Longest a memory may be, in characters; longer ones are cut.
 const MEMORY_LIMIT: usize = 400;
+/// Longest a character's mind may be, in characters; longer ones are cut.
+const MIND_LIMIT: usize = 240;
 /// How every tool that makes a character asks for their name.
 const NAME: &str = "A personal name fitting the world, e.g. \"Bram Holloway\". Never a role (\"Bartender\", \"Guard 2\") or a group (\"Royal Guards\").";
 
@@ -105,6 +110,18 @@ pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
                                 "text": { "type": "string", "description": "Exactly what they say, without quotation marks. A short action between words goes in *asterisks*, e.g. \"Stay back. *She steps closer.* I mean it.\" Empty when they only act." }
                             },
                             "required": ["character", "text"]
+                        }
+                    },
+                    "minds": {
+                        "type": "array",
+                        "description": "What characters you play privately feel and want after this turn. Only those for whom it changed.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "character": { "type": "string", "description": "Their name in the cast." },
+                                "mind": { "type": "string", "description": "One short sentence: what they feel, about whom, and what they mean to do, e.g. \"Doubts Gale's story and wants him out before dark.\"" }
+                            },
+                            "required": ["character", "mind"]
                         }
                     },
                     "leave": {
@@ -817,6 +834,16 @@ pub fn run(
             }
             if !arrived.is_empty() {
                 notes.push(format!("Moved into the scene: {}.", arrived.join(", ")));
+            }
+            // What is on their minds, which is theirs alone: not the user's
+            // character's, whose mind is the user's.
+            for new in args.get("minds").and_then(Value::as_array).into_iter().flatten() {
+                let mind = field(new, "mind").split_whitespace().collect::<Vec<_>>().join(" ");
+                if !mind.is_empty()
+                    && let Some(Who::Member(index)) = names::resolve(cast, player, &field(new, "character"))
+                {
+                    cast[index].mind = mind.chars().take(MIND_LIMIT).collect();
+                }
             }
             // Leaving comes last: someone may speak, then walk off.
             let mut left = Vec::new();

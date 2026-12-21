@@ -14,7 +14,10 @@
 
 mod cast;
 mod composer;
+mod context;
 mod dialog;
+mod dice;
+mod echo;
 pub mod export;
 mod history;
 mod home;
@@ -24,9 +27,11 @@ mod messages;
 mod names;
 mod notice;
 mod partner;
+mod recall;
 mod sidebar;
 #[cfg(test)]
 mod snapshot;
+mod steer;
 mod stream;
 mod tools;
 mod turns;
@@ -45,9 +50,9 @@ use winit::window::CursorIcon;
 use crate::app::Action;
 use crate::doc::Doc;
 use crate::editor::Editor;
-use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, first_line};
+use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, summary};
 use crate::look::{Atmosphere, Look, Weather};
-use crate::paint::{Painter, Rect, fade, hexa};
+use crate::paint::{Painter, Rect, fade, hexa, mix};
 use crate::settings::{Provider, Purge, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
@@ -255,6 +260,10 @@ enum Menu {
     PlayIn,
     /// The persona to play as, for the player form.
     Personas,
+    /// Ways to move the story on without writing (from the composer).
+    Steer,
+    /// What the next request is made of (from the header's token count).
+    Context,
 }
 
 /// What to do with a session once it is read from disk.
@@ -673,6 +682,8 @@ struct MenuItem {
     favorite: bool,
     /// A person's colour, as `#rrggbb`; empty for one from their name.
     color: String,
+    /// An icon before its label.
+    glyph: Option<char>,
 }
 
 impl MenuItem {
@@ -687,11 +698,11 @@ impl MenuItem {
     fn record(record: &Record) -> Self {
         let tags = record.tags.join(", ");
         let detail = if record.comment.is_empty() { tags.as_str() } else { record.comment.as_str() };
-        let summary = first_line(&record.description).unwrap_or_default();
+        let summary = summary(&record.name, &record.description).unwrap_or_default();
         Self {
             image: record.portrait.clone(),
             search: format!("{} {tags} {summary}", record.comment),
-            summary: summary.to_owned(),
+            summary,
             favorite: record.favorite,
             color: record.color.clone(),
             ..Self::new(&record.name, detail)
@@ -785,6 +796,10 @@ pub struct Chat {
     play_character: String,
     /// The AI writing the user's next message into the composer.
     impersonation: Option<impersonate::Impersonation>,
+    /// What the user could do next, as the AI last suggested it.
+    ideas: Option<steer::Ideas>,
+    /// What the next request is made of, while its panel is open.
+    context: Option<context::Context>,
     /// The worlds, characters and personas pages.
     library: LibraryView,
     /// The user showed (`true`) or hid the cast panel; `None` shows it
@@ -853,6 +868,8 @@ impl Chat {
             menu_seen: None,
             play_character: String::new(),
             impersonation: None,
+            ideas: None,
+            context: None,
             spotlight: None,
             history: History::default(),
             cast_open: None,
@@ -1114,9 +1131,17 @@ impl Chat {
         if self.page != Page::Chat || self.command_dismissed.as_deref() == Some(text) {
             return Vec::new();
         }
-        // Only a chat's character carries on a reply.
-        let chat = self.conversations.iter().any(|c| c.id == self.current && c.is_chat());
-        Command::matching(text).into_iter().filter(|c| chat || *c != Command::Continue).collect()
+        // Only a chat's character carries on a reply; only a story has
+        // room for someone new, and only one begun can be steered.
+        let open = self.open_conversation();
+        let (chat, begun) = open.map_or((false, false), |c| (c.is_chat(), c.roleplay() && !c.entries.is_empty()));
+        let fits = |c: &Command| match c {
+            Command::Continue => chat,
+            Command::Arrive => begun && !chat,
+            Command::Go | Command::Skip | Command::Twist | Command::Ideas => begun,
+            _ => true,
+        };
+        Command::matching(text).into_iter().filter(fits).collect()
     }
 
     /// Opens the command menu while commands match and closes it otherwise.
@@ -1146,8 +1171,16 @@ impl Chat {
         self.composer.take();
         self.command_dismissed = None;
         self.menu = None;
+        self.apply_command(command, actions);
+    }
+
+    /// Does what `command` says, leaving what is typed alone.
+    fn apply_command(&mut self, command: Command, actions: &mut Vec<Action>) {
         let current = self.current;
         match command {
+            Command::Go | Command::Skip | Command::Twist | Command::Arrive => self.steer(command, actions),
+            Command::Ideas => self.ask_ideas(actions),
+            Command::Roll => self.type_roll(),
             Command::Clear => self.clear(actions),
             Command::Note => self.edit_direction(),
             Command::Memory => self.edit_memories(),
@@ -1179,7 +1212,10 @@ impl Chat {
             // Former names serve only turns that used them; unseen in the
             // UI, they would tell the model what the old story was.
             session.player.iter_mut().for_each(|p| p.aliases.clear());
-            session.cast.iter_mut().for_each(|m| m.aliases.clear());
+            session.cast.iter_mut().for_each(|m| {
+                m.aliases.clear();
+                m.mind.clear();
+            });
         } else {
             as_copy(&mut session);
         }
@@ -1264,7 +1300,10 @@ impl Chat {
             return;
         }
         let (id, mode, world) = (conversation.id, conversation.mode, conversation.world.clone());
-        let (cast, player) = (conversation.cast.clone(), conversation.player.clone());
+        let (mut cast, player) = (conversation.cast.clone(), conversation.player.clone());
+        for member in &mut cast {
+            member.mind.clear();
+        }
         let (note, direction) = (conversation.note.clone(), conversation.direction);
         let (model, reasoning) = (conversation.model.clone(), conversation.reasoning);
         self.delete_conversation(id, actions);
@@ -1393,33 +1432,43 @@ impl Chat {
 
     /// Takes the composer text and starts a reply, if sending is possible.
     fn send(&mut self, actions: &mut Vec<Action>) {
-        let has_content = !self.composer.text().trim().is_empty();
+        if self.composer.text().trim().is_empty() || !self.ready() {
+            return;
+        }
+        // What is sent is what the composer holds now.
+        self.stop_impersonating();
+        let ooc = self.composer.mark();
+        let text = tools::with_ooc(&self.composer.take(), ooc);
+        // OOC stays on, for all of the next message, until it is pressed off.
+        if ooc.is_some() {
+            self.composer.set_mark(Some(0));
+        }
+        self.composer_scroll = 0.0;
+        self.post(dice::roll(&text), actions);
+    }
+
+    /// Whether the open conversation takes a message now.
+    fn ready(&mut self) -> bool {
         let editing = self.turn_edit().is_some();
         let conversation = self.current();
         // Sending into an unloaded session would save it without its history;
         // a story starts with Play, in a world. Replies being edited are
         // saved or cancelled first.
-        if conversation.load != Load::Loaded
-            || conversation.busy()
-            || !has_content
-            || !conversation.playable()
-            || editing
-        {
+        conversation.load == Load::Loaded && !conversation.busy() && conversation.playable() && !editing
+    }
+
+    /// Adds `text` as the user's message to the open conversation and
+    /// starts its reply, if that is possible now.
+    fn post(&mut self, text: String, actions: &mut Vec<Action>) {
+        if !self.ready() {
             return;
         }
         // The model list failed to load: try again now.
         if self.models.is_empty() && self.models_error.is_some() {
             actions.push(Action::LoadModels);
         }
-        // What is sent is what the composer holds now.
         self.stop_impersonating();
-        let ooc = self.composer.mark();
-        let text = tools::with_ooc(&self.composer.take(), ooc);
         let latest = (self.model.clone(), self.reasoning);
-        // OOC stays on, for all of the next message, until it is pressed off.
-        if ooc.is_some() {
-            self.composer.set_mark(Some(0));
-        }
         let user_id = self.next_id();
         let conversation = self.current();
         conversation.auto_rounds = 0;
@@ -1439,7 +1488,6 @@ impl Chat {
             let moved = self.conversations.remove(index);
             self.conversations.insert(0, moved);
         }
-        self.composer_scroll = 0.0;
         self.selection = None;
         self.request_reply(id, actions);
     }
@@ -2130,7 +2178,22 @@ impl Chat {
             };
             let spent = p.layout(&spent, theme::SMALL, None);
             right -= spent.width();
-            p.text(&spent, right, bar.y + (bar.h - spent.height()) * 0.5, t.text_faint);
+            // It opens what the next request is made of.
+            let rect = Rect::new(right - 8.0, bar.y + (bar.h - 26.0) * 0.5, spent.width() + 16.0, 26.0);
+            let open = self.menu == Some(Menu::Context);
+            let hovered = ui.hovered(rect);
+            let hover = ui.anim(id("spent"), hovered || open);
+            p.rect(rect, fade(t.hover, hover), theme::RADIUS_SM);
+            p.text(&spent, right, bar.y + (bar.h - spent.height()) * 0.5, mix(t.text_faint, t.text, hover));
+            if hovered {
+                ui.cursor = CursorIcon::Pointer;
+                if ui.clicked(rect) {
+                    self.toggle_menu_at(Menu::Context, rect);
+                }
+            }
+            if open {
+                self.menu_anchor = rect;
+            }
             right -= 20.0;
         }
         // The world, then what this story is about: "Panem / The reaping".

@@ -17,7 +17,7 @@ use crate::ui::{Ui, icon, id};
 /// Side of the character's portrait in the introduction.
 const FACE: f32 = 76.0;
 /// Most lines of who they are the introduction shows.
-const ABOUT_LINES: f32 = 3.0;
+const ABOUT_LINES: usize = 3;
 /// Widest the introduction's text runs.
 const ABOUT_W: f32 = 520.0;
 /// Height of the links under it.
@@ -119,8 +119,9 @@ pub(super) fn intro_height(p: &Painter, width: f32, intro: &Intro) -> f32 {
 
 /// Height of who they are, at most [`ABOUT_LINES`].
 fn about_height(p: &Painter, about: &str, wrap: f32) -> f32 {
-    let layout = p.layout(about, theme::SMALL, Some(wrap));
-    layout.height().min(layout.line_height() * ABOUT_LINES)
+    let mut layout = p.layout(about, theme::SMALL, Some(wrap));
+    layout.clamp(p.fonts, ABOUT_LINES, wrap);
+    layout.height()
 }
 
 /// Draws `intro` at `y`, centred in the column from `x`, `width` wide:
@@ -148,12 +149,10 @@ pub(super) fn draw_intro(
     y += name.height();
     if !intro.about.is_empty() {
         y += 8.0;
-        let about = p.layout(&intro.about, theme::SMALL, Some(wrap));
-        let shown = about_height(p, &intro.about, wrap);
-        let saved = p.push_clip(Rect::new(cx - wrap * 0.5, y, wrap, shown));
+        let mut about = p.layout(&intro.about, theme::SMALL, Some(wrap));
+        about.clamp(p.fonts, ABOUT_LINES, wrap);
         p.text_centered(&about, cx - about.width() * 0.5, y, about.width(), t.text_muted);
-        p.set_clip(saved);
-        y += shown;
+        y += about.height();
     }
     y += 12.0;
 

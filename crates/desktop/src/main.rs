@@ -33,6 +33,7 @@ mod raster;
 mod scenery;
 mod settings;
 mod spotlight;
+mod starters;
 mod text;
 mod theme;
 mod titlebar;

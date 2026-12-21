@@ -9,7 +9,7 @@
 //! for a persona saved from it, what it changes belongs to the story only.
 
 use crate::clipboard::Clipboard;
-use openrp_core::{CastMember, Creativity, Direction, Error, Length, Player, ToolCall, new_id, rename};
+use openrp_core::{CastMember, Creativity, Direction, Error, Length, Pace, Player, ToolCall, new_id, rename};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -19,7 +19,7 @@ use crate::app::Action;
 use crate::color::{ColorPicker, Pick, color_button};
 use crate::editor::Editor;
 use crate::form::{FIELD_PAD, Fields};
-use crate::library::{Kind, Record, first_line, name_editor, portrait};
+use crate::library::{Kind, Record, name_editor, portrait, summary};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::Style;
 use crate::theme;
@@ -61,13 +61,13 @@ enum Kept {
     Yes,
 }
 
-/// Height of the model, creativity and length choices in the direction form.
-const DIRECTION_H: f32 = 8.0 + 3.0 * DIRECTION_ROW;
+/// Height of the model, creativity, pace and length choices in the direction form.
+const DIRECTION_H: f32 = 8.0 + 4.0 * DIRECTION_ROW;
 /// Height of one of those choices: its label, the control and the space after.
 const DIRECTION_ROW: f32 = 22.0 + 32.0 + 20.0;
 
-/// The direction form's two choices at `(x, y)`, `width` wide: how boldly
-/// and at what length the story is told, each with a line on what the
+/// The direction form's three choices at `(x, y)`, `width` wide: how
+/// boldly, how fast and at what length the story is told, each with a line on what the
 /// chosen one means. Returns a newly chosen direction.
 fn direction_choices(
     p: &mut Painter,
@@ -95,10 +95,16 @@ fn direction_choices(
     if let Some(i) = row(p, y, ("Creativity", &labels, at, about[at])) {
         chosen = Some(Direction { creativity: creativity[i], ..now });
     }
+    let pace = [Pace::Slow, Pace::Natural, Pace::Eventful];
+    let at = pace.iter().position(|c| *c == now.pace).unwrap_or(1);
+    let about = ["Stays in the moment; you move things on", "As the scene asks", "Something happens in every reply"];
+    if let Some(i) = row(p, y + DIRECTION_ROW, ("Pace", &["Slow burn", "Natural", "Eventful"], at, about[at])) {
+        chosen = Some(Direction { pace: pace[i], ..chosen.unwrap_or(now) });
+    }
     let length = [Length::Short, Length::Medium, Length::Long];
     let at = length.iter().position(|l| *l == now.length).unwrap_or(1);
     let about = ["A line or two", "As the moment needs", "A full beat of the scene"];
-    if let Some(i) = row(p, y + DIRECTION_ROW, ("Length", &["Short", "Medium", "Long"], at, about[at])) {
+    if let Some(i) = row(p, y + 2.0 * DIRECTION_ROW, ("Length", &["Short", "Medium", "Long"], at, about[at])) {
         chosen = Some(Direction { length: length[i], ..chosen.unwrap_or(now) });
     }
     chosen
@@ -982,11 +988,11 @@ impl Chat {
                 let mut label = p.layout(&record.name, theme::LABEL, None);
                 label.truncate(p.fonts, width);
                 let about = if record.comment.is_empty() {
-                    first_line(&record.description).unwrap_or("No description")
+                    summary(&record.name, &record.description).unwrap_or_else(|| "No description".to_owned())
                 } else {
-                    record.comment.as_str()
+                    record.comment.clone()
                 };
-                let mut note = p.layout(about, theme::SMALL, None);
+                let mut note = p.layout(&about, theme::SMALL, None);
                 note.truncate(p.fonts, width);
                 let block = label.height() + 1.0 + note.height();
                 let line_y = card.y + ((PERSONA_H - block) * 0.5).round();
@@ -1618,7 +1624,7 @@ mod tests {
         chat.edit_direction();
         let form = chat.character_form().unwrap();
         form.fields.insert(" Slow burn. ");
-        let wild = Direction { creativity: Creativity::Wild, length: Length::Long };
+        let wild = Direction { creativity: Creativity::Wild, length: Length::Long, ..Direction::default() };
         form.subject = Subject::Direction(wild);
         chat.submit_form(&mut actions);
         let current = chat.current();

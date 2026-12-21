@@ -79,7 +79,11 @@ fn overflow(error: Error) -> Error {
 
 /// The Messages body for `request`. The system prompt and the conversation
 /// up to its latest block are cached: that block changes next time (a
-/// story's state rides on it), everything before it stays.
+/// story's state rides on it), everything before it stays. The system
+/// prompt, which only a summary changes, is kept for an hour: people take
+/// longer than the default five minutes over a reply, and writing it again
+/// after every pause costs more than keeping it. (Entries kept longer must
+/// come before the shorter ones, which it does.)
 fn body(request: &ResponseRequest<'_>) -> Value {
     let mut turns: Vec<(Role, Vec<Value>)> = Vec::new();
     for item in request.input {
@@ -119,7 +123,8 @@ fn body(request: &ResponseRequest<'_>) -> Value {
         turns.into_iter().map(|(role, content)| json!({ "role": role, "content": content })).collect();
     let mut body = json!({ "model": request.model, "max_tokens": MAX_TOKENS, "messages": messages, "stream": true });
     if let Some(text) = request.instructions.filter(|text| !text.trim().is_empty()) {
-        body["system"] = json!([{ "type": "text", "text": text, "cache_control": { "type": "ephemeral" } }]);
+        body["system"] =
+            json!([{ "type": "text", "text": text, "cache_control": { "type": "ephemeral", "ttl": "1h" } }]);
     }
     if !request.tools.is_empty() {
         // Eager: a story's speech shows as it is written, not when its call is done.
@@ -298,6 +303,7 @@ mod tests {
             tools: &tools,
             tool_choice: Some(ToolChoice::Function("speak")),
             temperature: Some(1.2),
+            min_p: Some(0.05),
         };
         let body = body(&request);
         let messages = body["messages"].as_array().unwrap();
@@ -310,7 +316,8 @@ mod tests {
         assert_eq!(kinds, ["tool_result", "tool_result", "text"], "results first");
         assert_eq!(answers[1]["tool_use_id"], "b_1");
         assert!(answers[1].get("cache_control").is_some() && answers[2].get("cache_control").is_none());
-        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["system"][0]["cache_control"], json!({ "type": "ephemeral", "ttl": "1h" }));
+        assert!(body.get("min_p").is_none());
         assert_eq!(body["tool_choice"], json!({ "type": "auto" }), "never forced");
         assert_eq!(body["tools"][0]["input_schema"], schema);
         assert_eq!(body["output_config"]["effort"], "high");

@@ -185,6 +185,7 @@ impl SettingsView {
     /// whether the settings were left (the close button, or a click
     /// outside them), and a deletion of stories the user confirmed.
     #[allow(clippy::too_many_arguments, reason = "one argument per setting shown; a struct would only rename them")]
+    #[allow(clippy::many_single_char_names, reason = "coordinates and sizes, named as everywhere in the drawing code")]
     pub fn draw(
         &mut self,
         p: &mut Painter,
