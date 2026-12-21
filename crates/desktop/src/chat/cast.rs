@@ -24,6 +24,7 @@ use winit::window::CursorIcon;
 use super::{Chat, Conversation, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
 use crate::library::{Kind, Record, portrait, shade, summary};
+use crate::look::Thoughts;
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::{FontId, Style};
 use crate::theme;
@@ -408,6 +409,7 @@ impl Chat {
         }
         self.cast_scroll = self.cast_scroll.clamp(0.0, (self.cast_content_h - body.h).max(0.0));
         let interactive = body.contains(ui.mouse);
+        let open_minds = self.look.thoughts == Thoughts::Shown;
         let (x, content_w) = (panel.x + theme::GAP, panel.w - 2.0 * theme::GAP);
         // Text lines up with what is inside the boxes: a row's portrait.
         let tx = x + TEXT_INSET;
@@ -523,7 +525,7 @@ impl Chat {
                 let row = Rect::new(x, y, content_w, MEMBER_H);
                 y += MEMBER_H + 2.0;
                 // What is on the mind of someone in the scene, under them.
-                if here && !member.mind.is_empty() {
+                if here && !member.mind.is_empty() && open_minds {
                     let left = row.x + 8.0 + FACE + 12.0;
                     let wrap = row.right() - 10.0 - left;
                     let mut mind = p.layout(&member.mind, MIND, Some(wrap));

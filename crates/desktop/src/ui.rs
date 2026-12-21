@@ -192,6 +192,8 @@ pub mod icon {
     pub const SLIDERS: char = '\u{e29a}';
     /// A speech bubble with a plus (`message-circle-plus`): a new chat.
     pub const NEW_CHAT: char = '\u{e567}';
+    /// An eye: what is shown or kept hidden.
+    pub const EYE: char = '\u{e0ba}';
     /// A brain: reasoning.
     pub const BRAIN: char = '\u{e3c6}';
     /// A tick.

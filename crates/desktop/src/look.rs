@@ -133,6 +133,27 @@ impl Choice for Atmosphere {
     }
 }
 
+/// Whether the cast panel tells what is on the characters' minds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Thoughts {
+    /// The user reads along with everyone.
+    #[default]
+    Shown,
+    /// They find out in the story.
+    Hidden,
+}
+
+impl Choice for Thoughts {
+    const ALL: &'static [Self] = &[Self::Shown, Self::Hidden];
+
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Shown => ("Shown", "thoughts"),
+            Self::Hidden => ("Hidden", "secrets"),
+        }
+    }
+}
+
 /// Every choice about how stories are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
@@ -144,6 +165,8 @@ pub struct Look {
     pub face: Face,
     /// What lies behind them.
     pub atmosphere: Atmosphere,
+    /// Whether the characters' minds are open books.
+    pub thoughts: Thoughts,
 }
 
 impl Look {
@@ -156,13 +179,20 @@ impl Look {
             size: Size::read(words),
             face: Face::read(words),
             atmosphere: Atmosphere::read(words),
+            thoughts: Thoughts::read(words),
         }
     }
 
     /// The config's line.
     #[must_use]
     pub fn key(self) -> String {
-        let words = [self.layout.names().1, self.size.names().1, self.face.names().1, self.atmosphere.names().1];
+        let words = [
+            self.layout.names().1,
+            self.size.names().1,
+            self.face.names().1,
+            self.atmosphere.names().1,
+            self.thoughts.names().1,
+        ];
         words.join(" ")
     }
 
@@ -273,7 +303,13 @@ mod tests {
 
     #[test]
     fn a_look_survives_the_config() {
-        let look = Look { layout: Layout::Novel, size: Size::Large, face: Face::Sans, atmosphere: Atmosphere::Still };
+        let look = Look {
+            layout: Layout::Novel,
+            size: Size::Large,
+            face: Face::Sans,
+            atmosphere: Atmosphere::Still,
+            thoughts: Thoughts::Hidden,
+        };
         assert_eq!(Look::parse(Some(&look.key())), look);
         assert_eq!(Look::parse(None), Look::default());
         // Unknown words and missing ones cost only themselves.

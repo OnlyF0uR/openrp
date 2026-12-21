@@ -9,7 +9,7 @@ use winit::window::CursorIcon;
 
 use crate::app::Action;
 use crate::chat::{ReasoningView, format_cost, group_digits};
-use crate::look::{Atmosphere, Choice, Face, Layout, Look, Size};
+use crate::look::{Atmosphere, Choice, Face, Layout, Look, Size, Thoughts};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::provider::ProviderForm;
 use crate::text::Style;
@@ -285,6 +285,10 @@ impl SettingsView {
                     line(p, ui, icon::CLOUD_RAIN, "Atmosphere", about, &Atmosphere::labels(), look.atmosphere.index())
                 {
                     picked.atmosphere = Atmosphere::at(i);
+                }
+                let about = "What the characters keep to themselves, under their names in the cast.";
+                if let Some(i) = line(p, ui, icon::EYE, "Thoughts", about, &Thoughts::labels(), look.thoughts.index()) {
+                    picked.thoughts = Thoughts::at(i);
                 }
                 if picked != look {
                     actions.push(Action::SetLook(picked));
