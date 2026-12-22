@@ -8,7 +8,7 @@
 
 use openrp_core::{CastMember, InputItem, StoredMessage, Usage};
 
-use super::stream::{chat_prompt, input_items, story_prompt};
+use super::stream::{chat_prompt, forget_minds, input_items, story_prompt};
 use super::{Chat, Conversation, group_digits, tool_definitions};
 use crate::paint::{Painter, Rect};
 use crate::theme;
@@ -41,9 +41,10 @@ fn tokens(text: &str) -> u64 {
     narrow.div_ceil(4) + wide
 }
 
-/// About how many tokens the tools of a `story` take; a chat has none.
-fn tool_tokens(story: bool) -> u64 {
-    let tools = if story { tool_definitions() } else { Vec::new() };
+/// About how many tokens the tools of a `story` take, asking for the
+/// characters' `minds` or not; a chat has none.
+fn tool_tokens(story: bool, minds: bool) -> u64 {
+    let tools = if story { tool_definitions(minds) } else { Vec::new() };
     tools.iter().map(|(name, about, schema)| tokens(name) + tokens(about) + tokens(&schema.to_string())).sum()
 }
 
@@ -62,24 +63,30 @@ impl Chat {
     /// whatever was said: its prompt, tools and story state.
     pub(super) fn fixed_tokens(&self, id: u64) -> u64 {
         let story = self.conversations.iter().any(|c| c.id == id && c.is_story());
-        tokens(&self.instructions(id)) + tool_tokens(story) + tokens(&self.state(id).unwrap_or_default())
+        tokens(&self.instructions(id))
+            + tool_tokens(story, self.look.minds())
+            + tokens(&self.state(id).unwrap_or_default())
     }
 
     /// Measures the open conversation's next request.
     fn measure_context(&self) -> Option<Context> {
         let conversation = self.open_conversation()?;
-        let (id, story) = (conversation.id, conversation.is_story());
+        let (id, story, minds) = (conversation.id, conversation.is_story(), self.look.minds());
         // The rules are the prompt of a story, or a chat, with nobody in it.
         let bare = if story {
-            story_prompt(Some(("", "", &[])), None, &[])
+            story_prompt(Some(("", "", &[])), None, &[], minds)
         } else {
             chat_prompt(&CastMember::default(), None, None)
         };
         let rules = tokens(&bare);
         let people = tokens(&self.instructions(id)).saturating_sub(rules);
-        let tools = tool_tokens(story);
+        let tools = tool_tokens(story, minds);
         let history: Vec<StoredMessage> = conversation.entries.iter().map(|e| e.message.clone()).collect();
-        let turns: u64 = input_items(&history)
+        let mut items = input_items(&history);
+        if !minds {
+            forget_minds(&mut items);
+        }
+        let turns: u64 = items
             .iter()
             .map(|item| match item {
                 InputItem::Message { text, .. } | InputItem::ToolOutput { output: text, .. } => tokens(text),

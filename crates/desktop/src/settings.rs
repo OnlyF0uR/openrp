@@ -9,7 +9,7 @@ use winit::window::CursorIcon;
 
 use crate::app::Action;
 use crate::chat::{ReasoningView, format_cost, group_digits};
-use crate::look::{Atmosphere, Choice, Face, Layout, Look, Size, Thoughts};
+use crate::look::{Atmosphere, Choice, Face, InnerLife, Layout, Look, Size};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::provider::ProviderForm;
 use crate::text::Style;
@@ -286,9 +286,11 @@ impl SettingsView {
                 {
                     picked.atmosphere = Atmosphere::at(i);
                 }
-                let about = "What the characters keep to themselves, by their names in the cast.";
-                if let Some(i) = line(p, ui, icon::EYE, "Thoughts", about, &Thoughts::labels(), look.thoughts.index()) {
-                    picked.thoughts = Thoughts::at(i);
+                let about = "The characters' private thoughts. Off asks less of small models.";
+                if let Some(i) =
+                    line(p, ui, icon::EYE, "Inner life", about, &InnerLife::labels(), look.inner_life.index())
+                {
+                    picked.inner_life = InnerLife::at(i);
                 }
                 if picked != look {
                     actions.push(Action::SetLook(picked));

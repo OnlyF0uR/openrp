@@ -929,7 +929,7 @@ impl App {
                 let (conversation, stream) = (job.conversation, job.stream);
                 let input = job.input();
                 // Stories offer the story's tools; plain chats none.
-                let definitions = if job.tools { chat::tool_definitions() } else { Vec::new() };
+                let definitions = if job.tools { chat::tool_definitions(job.minds) } else { Vec::new() };
                 let specs: Vec<ToolSpec<'_>> = definitions
                     .iter()
                     .map(|(name, description, parameters)| ToolSpec { name, description, parameters })

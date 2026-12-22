@@ -88,7 +88,8 @@ const MIN_SPAN: u64 = 8_000;
 /// System instructions of a chat outside any world (from before worlds).
 const PLAIN_CHAT: &str =
     "You are OpenRP, a helpful AI assistant in a desktop app. Answer in Markdown and keep answers focused.";
-/// How the model runs a story; the world and cast follow it.
+/// How the model runs a story; the world and cast follow it. `{minds}` is
+/// where [`NOTE_MINDS`] goes, unless the characters' inner life is off.
 const ROLEPLAY: &str = "You play every character in an interactive roleplay story except the user's. There is no narrator: the \
     story is told only through what the characters say and do, in speak calls. The app shows nothing else.\n\n\
     The latest message ends with the story state, written by the app, not the user: the scene and who is in it (always \
@@ -125,10 +126,11 @@ const ROLEPLAY: &str = "You play every character in an interactive roleplay stor
     State:\n\
     - Set speak's scene when it is unset or changes (a new place, time passes, the mood or weather turns); otherwise leave it \
     empty. Cast members who stay behind or walk off go in leave; one who dies, or leaves the story for good, goes in gone.\n\
-    - When a turn changes what a character feels or wants, note it in speak's minds: the story state brings it back, so \
-    moods, grudges and plans last beyond the reply that started them.\n\
-    - When something happens that must not be forgotten (a promise, a secret revealed, a decision, an injury, a changed \
+    {minds}- When something happens that must not be forgotten (a promise, a secret revealed, a decision, an injury, a changed \
     relationship), call remember in the same reply.";
+/// Asks for the characters' private thoughts, one of [`ROLEPLAY`]'s rules.
+const NOTE_MINDS: &str = "- When a turn changes what a character feels or wants, note it in speak's minds: the story state brings it \
+    back, so moods, grudges and plans last beyond the reply that started them.\n";
 /// How the model plays a chat's one character. Plain and short on purpose:
 /// chats run on small models too, which follow a few clear rules best.
 /// `{char}` and `{user}` are the two names.
@@ -294,13 +296,20 @@ pub(super) type WorldText<'a> = (&'a str, &'a str, &'a [LoreEntry]);
 /// The system prompt of a story in `world`, played by `player`, with this
 /// `cast`; `None` for a plain chat. It holds only what rarely changes, so
 /// providers can cache it: who is in the scene, the lore the latest turns
-/// mention, memories and the note go in [`story_state`].
-pub(super) fn story_prompt(world: Option<WorldText<'_>>, player: Option<&Player>, cast: &[CastMember]) -> String {
+/// mention, memories and the note go in [`story_state`]. With `minds`, it
+/// asks for the characters' private thoughts.
+pub(super) fn story_prompt(
+    world: Option<WorldText<'_>>,
+    player: Option<&Player>,
+    cast: &[CastMember],
+    minds: bool,
+) -> String {
     let Some((name, description, lore)) = world else {
         return PLAIN_CHAT.to_owned();
     };
     let user = player.map_or("the user", |p| p.name.as_str());
-    let mut prompt = format!("{ROLEPLAY}\n\n# World: {name}\n\n{}", macros(description, None, user));
+    let rules = ROLEPLAY.replace("{minds}", if minds { NOTE_MINDS } else { "" });
+    let mut prompt = format!("{rules}\n\n# World: {name}\n\n{}", macros(description, None, user));
     if let Some(player) = player {
         let _ = write!(
             prompt,
@@ -462,13 +471,13 @@ pub(super) fn lore_start(entries: &[Entry]) -> usize {
 /// What a story is like right now, sent after the latest message: the
 /// `scene`, who of the `cast` is in it and who is elsewhere, how the cast
 /// differs from the prompt's (`since`), what those present have on their
-/// minds, what the story brings back from its `past`, and the user's
-/// `direction` and `note`, which weigh most there, near the end; then,
-/// last, one line on what to do now that leaves the `player` (their name)
-/// to the user.
+/// `minds` (unless their inner life is off), what the story brings back
+/// from its `past`, and the user's `direction` and `note`, which weigh most
+/// there, near the end; then, last, one line on what to do now that leaves
+/// the `player` (their name) to the user.
 pub(super) fn story_state(
     (player, newcomers): (Option<&str>, &[String]),
-    (cast, since): (&[CastMember], &CastSince<'_>),
+    (cast, since, minds): (&[CastMember], &CastSince<'_>, bool),
     past: &Past,
     scene: &str,
     (direction, note): (Direction, &str),
@@ -510,8 +519,11 @@ pub(super) fn story_state(
             }
         }
     }
-    let minds: Vec<String> =
-        cast.iter().filter(|m| m.present && !m.mind.is_empty()).map(|m| format!("- {}: {}", m.name, m.mind)).collect();
+    let minds: Vec<String> = cast
+        .iter()
+        .filter(|m| minds && m.present && !m.mind.is_empty())
+        .map(|m| format!("- {}: {}", m.name, m.mind))
+        .collect();
     if !minds.is_empty() {
         let _ = write!(state, "\n\n# On their minds\n\n{MINDS}\n\n{}", minds.join("\n"));
     }
@@ -733,6 +745,8 @@ pub struct SendJob {
     pub state: Option<String>,
     /// Offer the story's tools (stories do; plain chats don't).
     pub tools: bool,
+    /// Those tools ask for the characters' thoughts (their inner life is on).
+    pub minds: bool,
     /// `tool_choice`, or `None` to let the model decide.
     pub tool_choice: Option<ToolChoice<'static>>,
     /// Sampling temperature, or `None` for the model's own.
@@ -748,6 +762,9 @@ impl SendJob {
     #[must_use]
     pub fn input(&self) -> Vec<InputItem> {
         let mut items = input_items(&self.history);
+        if !self.minds {
+            forget_minds(&mut items);
+        }
         if let Some(state) = &self.state {
             attach_state(&mut items, state);
         }
@@ -825,6 +842,16 @@ pub fn input_items(history: &[StoredMessage]) -> Vec<InputItem> {
         );
     }
     items
+}
+
+/// Takes the characters' thoughts out of the calls in `items`, for a model
+/// not asked for any.
+pub(super) fn forget_minds(items: &mut [InputItem]) {
+    for item in items {
+        if let InputItem::ToolCall(call) = item {
+            tools::forget_minds(call);
+        }
+    }
 }
 
 /// Most of a request's latest items [`request_shape`] names.
@@ -1121,6 +1148,7 @@ impl Chat {
             state = state.map(|s| format!("{}{more}", s.strip_suffix(&turn).unwrap_or(&s)));
         }
         let budget = keep_budget(self.summary_limit(id));
+        let minds = self.look.minds();
         // The story's creativity, as a temperature the model takes; a summary keeps the model's own.
         let creativity = self.conversations.iter().find(|c| c.id == id).map(|c| c.direction.creativity);
         let takes = self.models.iter().find(|m| m.id == model).is_none_or(Model::takes_temperature);
@@ -1188,6 +1216,7 @@ impl Chat {
             history,
             state,
             tools: conversation.is_story(),
+            minds,
             // A story is told only through its characters, so a reply must
             // call a tool, and a repair must describe who acted undescribed;
             // a summary calls none, though tools stay declared (providers
@@ -1313,7 +1342,7 @@ impl Chat {
         }
         let unauthorized = result.as_ref().is_err_and(Error::is_unauthorized);
         let id = conversation;
-        let note_id = self.next_id();
+        let (note_id, minds) = (self.next_id(), self.look.minds());
         // A stream the user stopped is already detached and ends up here.
         let Some(target) = Self::stream_target(&mut self.conversations, id, stream) else {
             return false;
@@ -1393,6 +1422,12 @@ impl Chat {
                     message.failed = true;
                     entries.push(Entry::new(note_id, message));
                 } else {
+                    // Thoughts nobody asked for are not kept.
+                    if !minds {
+                        for result in calls.iter_mut() {
+                            tools::forget_minds(&mut result.call);
+                        }
+                    }
                     let (cast_before, scene_before, known) = (cast.clone(), scene.clone(), memories.len());
                     // What is garbled never runs: small models sometimes drift into
                     // a script the story never uses.
@@ -1641,9 +1676,12 @@ mod tests {
             present,
             ..CastMember::default()
         };
-        assert_eq!(story_prompt(None, None, &[]), PLAIN_CHAT);
-        let alone = story_prompt(Some(("Panem", "Twelve districts.", &[])), None, &[]);
-        assert!(alone.starts_with(ROLEPLAY) && alone.ends_with("# World: Panem\n\nTwelve districts."));
+        assert_eq!(story_prompt(None, None, &[], true), PLAIN_CHAT);
+        let alone = story_prompt(Some(("Panem", "Twelve districts.", &[])), None, &[], true);
+        assert!(
+            alone.starts_with(&ROLEPLAY.replace("{minds}", NOTE_MINDS))
+                && alone.ends_with("# World: Panem\n\nTwelve districts.")
+        );
         let gale = Player {
             name: "Gale".into(),
             aliases: vec!["Hunter".into()],
@@ -1651,7 +1689,7 @@ mod tests {
             ..Player::default()
         };
         let cast = [member("Katniss", "A hunter.", true), member("Rue", " ", true), member("Peeta", "A baker.", false)];
-        let full = story_prompt(Some(("Panem", "", &[])), Some(&gale), &cast);
+        let full = story_prompt(Some(("Panem", "", &[])), Some(&gale), &cast, true);
         assert!(full.contains(
             "# The user's character: Gale\n\n(Formerly called Hunter; they are the same person.)\n\nA hunter.\n\nGale is played by the user alone"
         ));
@@ -1661,7 +1699,11 @@ mod tests {
         // Who is here, the scene and memories change every turn: never in the prompt.
         let moved =
             [member("Katniss", "A hunter.", false), member("Rue", " ", true), member("Peeta", "A baker.", true)];
-        assert_eq!(story_prompt(Some(("Panem", "", &[])), Some(&gale), &moved), full, "the prompt stays cacheable");
+        assert_eq!(
+            story_prompt(Some(("Panem", "", &[])), Some(&gale), &moved, true),
+            full,
+            "the prompt stays cacheable"
+        );
     }
 
     #[test]
@@ -1682,7 +1724,7 @@ mod tests {
             ..CastMember::default()
         };
         let gale = Player { name: "Gale".into(), ..Player::default() };
-        let prompt = story_prompt(Some(("Ard", "", &world_lore)), Some(&gale), std::slice::from_ref(&mira));
+        let prompt = story_prompt(Some(("Ard", "", &world_lore)), Some(&gale), std::slice::from_ref(&mira), true);
         assert!(prompt.contains("## Mira\n\nMira runs a bar; she likes Gale."), "{prompt}");
         assert!(prompt.contains(&format!("### How Mira talks\n\n{EXAMPLES}\n\nGale: Hi.\nMira: *nods*\nMira: Again?")));
         assert!(
@@ -1697,7 +1739,7 @@ mod tests {
         assert!(lore_in_play(&world_lore, &[], "Nothing here.", "Gale").is_empty());
         let state = story_state(
             (None, &[]),
-            (&[], &CastSince::default()),
+            (&[], &CastSince::default(), true),
             &Past { lore: found, ..Past::default() },
             "",
             (Direction::default(), ""),
@@ -1739,7 +1781,7 @@ mod tests {
         let member = |name: &str, present: bool| CastMember { name: name.into(), present, ..CastMember::default() };
         let nobody = story_state(
             (None, &[]),
-            (&[member("Peeta", false)], &CastSince::default()),
+            (&[member("Peeta", false)], &CastSince::default(), true),
             &Past::default(),
             "",
             (Direction::default(), ""),
@@ -1751,7 +1793,7 @@ mod tests {
         let memories = vec!["Peeta saved Katniss.".to_owned(), "Rue is hurt.".to_owned()];
         let full = story_state(
             (Some("Gale"), &[]),
-            (&[member("Katniss", true), member("Rue", true)], &CastSince::default()),
+            (&[member("Katniss", true), member("Rue", true)], &CastSince::default(), true),
             &Past { memories, ..Past::default() },
             " The woods. ",
             (Direction::default(), " Keep it short. "),
@@ -1768,7 +1810,7 @@ mod tests {
         // Names the user brought in who are not cast come just before what to do now.
         let named = story_state(
             (Some("Gale"), &["Cato".to_owned()]),
-            (&[], &CastSince::default()),
+            (&[], &CastSince::default(), true),
             &Past::default(),
             "",
             (Direction::default(), ""),
@@ -1778,15 +1820,21 @@ mod tests {
         // Creativity and length come before the note; at their defaults they say nothing.
         let wild = Direction { creativity: Creativity::Wild, length: Length::Short, pace: Pace::Slow };
         let directed =
-            story_state((None, &[]), (&[], &CastSince::default()), &Past::default(), "", (wild, "Slow burn."));
+            story_state((None, &[]), (&[], &CastSince::default(), true), &Past::default(), "", (wild, "Slow burn."));
         let direction = directed.split("# Direction").nth(1).expect("a direction section");
         let (bold, short, note) =
             (direction.find("Go wild"), direction.find("Keep replies short"), direction.find("Slow burn."));
         assert!(bold < direction.find("Take it slowly") && direction.find("Take it slowly") < short);
         assert!(bold < short && short < note && bold.is_some(), "{direction}");
         assert!(
-            !story_state((None, &[]), (&[], &CastSince::default()), &Past::default(), "", (Direction::default(), " "))
-                .contains("# Direction")
+            !story_state(
+                (None, &[]),
+                (&[], &CastSince::default(), true),
+                &Past::default(),
+                "",
+                (Direction::default(), " ")
+            )
+            .contains("# Direction")
         );
         assert_eq!((temperature(Creativity::Balanced), temperature(Creativity::Grounded)), (None, Some(0.6)));
 
@@ -1812,8 +1860,21 @@ mod tests {
             worn: vec!["a slow smile spreads".into()],
             ..Past::default()
         };
-        let state =
-            story_state((None, &[]), (&[mind, away], &CastSince::default()), &past, "", (Direction::default(), ""));
+        let state = story_state(
+            (None, &[]),
+            (&[mind.clone(), away], &CastSince::default(), true),
+            &past,
+            "",
+            (Direction::default(), ""),
+        );
+        // Their inner life off: neither asked for nor sent.
+        let off =
+            story_state((None, &[]), (&[mind], &CastSince::default(), false), &past, "", (Direction::default(), ""));
+        let world = Some(("Ard", "", &[][..]));
+        assert!(!off.contains("Wants the key.") && off.contains("Mara: Never lend it."), "{off}");
+        assert!(story_prompt(world, None, &[], true).contains("speak's minds"));
+        let bare = story_prompt(world, None, &[], false);
+        assert!(!bare.contains("minds") && bare.contains("goes in gone.\n- When something happens"), "{bare}");
         assert!(state.contains(&format!("# On their minds\n\n{MINDS}\n\n- Mara: Wants the key.\n\n")), "{state}");
         assert!(!state.contains("Asleep."), "only of those in the scene");
         assert!(state.contains("# Recalled") && state.contains("Mara: Never lend it.\n\n---\n\nGale: I swear."));
@@ -1867,10 +1928,11 @@ mod tests {
 
         // The prompt, written with what it holds, stays as it was.
         let world = Some(("Panem", "Districts.", &[][..]));
-        assert_eq!(story_prompt(world, None, &held), story_prompt(world, None, &held));
-        assert!(!story_prompt(world, None, &held).contains("Rue"));
+        assert_eq!(story_prompt(world, None, &held, true), story_prompt(world, None, &held, true));
+        assert!(!story_prompt(world, None, &held, true).contains("Rue"));
         // The state says what changed, after who is where.
-        let state = story_state((Some("Gale"), &[]), (&cast, &since), &Past::default(), "", (Direction::default(), ""));
+        let state =
+            story_state((Some("Gale"), &[]), (&cast, &since, true), &Past::default(), "", (Direction::default(), ""));
         let (gone, joined) = (state.find("# Gone").unwrap(), state.find("# Cast since").unwrap());
         assert!(state.find("# In the scene").unwrap() < gone && gone < joined, "{state}");
         assert!(state.contains(&format!("{GONE} Boggs")));

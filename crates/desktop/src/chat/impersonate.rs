@@ -101,6 +101,7 @@ impl Chat {
         let (instructions, state) = (self.instructions(current), self.state(current).unwrap_or_default());
         let stream = self.next_id();
         let (model, reasoning) = self.request_model(current);
+        let minds = self.look.minds();
         let Some(conversation) = self.open_conversation() else { return };
         let Some(player) = conversation.player.as_ref().map(|p| p.name.clone()) else { return };
         let mut ask = if ideas { IDEAS } else { IMPERSONATE }.replace("{player}", &player);
@@ -120,6 +121,7 @@ impl Chat {
             // A story's are declared, as its history calls them; none is
             // called. A chat has none.
             tools: story,
+            minds,
             tool_choice: story.then_some(ToolChoice::None),
             temperature: None,
             takes_min_p: false,

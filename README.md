@@ -143,8 +143,10 @@ cargo clippy --workspace --all-targets
 - **Minds of their own**: with what they say, characters may note what they feel and want just
   now and do not say. It comes back to the model every turn, so a grudge or a crush outlives the
   scene it began in. The cast panel shows it in italics by the name of everyone in the scene, one
-  line each however many they are; hover to read it whole (Settings › Appearance › **Thoughts**
-  hides it, if you would rather find out). A reply undone takes its changes of mind with it.
+  line each however many they are; hover to read it whole. A reply undone takes its changes of
+  mind with it. Settings › Appearance › **Inner life** keeps them **Secret**, if you would
+  rather find out, or turns them **Off**: the model is then neither asked for thoughts nor sent
+  any, which leaves a small one less to juggle.
 - **Steer**: in the composer's toolbar, ways to move a story on without writing for your
   character: **Carry on without me** (`/go`), **Let time pass** (`/skip`), **Something
   unexpected** (`/twist`), **Someone arrives** (`/arrive`, in a story). Each is sent as an
@@ -304,7 +306,7 @@ cargo clippy --workspace --all-targets
   to type another (Enter or a click elsewhere keeps it, Esc drops it).
 - **Settings**, a window over the page (Ctrl/Cmd+, or the cog; Esc, its cross or a click
   outside closes it) with a page per section: Appearance (the scheme; a story's
-  layout, typeface, text size, atmosphere and thoughts; reasoning display),
+  layout, typeface, text size, atmosphere and inner life; reasoning display),
   Models (a **background model** for memory reviews, summaries and generated characters: a
   cheaper one saves money, and summaries stay on the story's model when it holds less
   context; and the **memory span**, how many tokens of a story are sent word for word), Usage totals, Stories (deleting the unpinned ones, or all), and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
