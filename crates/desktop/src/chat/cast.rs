@@ -7,8 +7,10 @@
 //! header's Cast button shows and hides it), holds everything the story is
 //! made of: the world's banner, the scene (set by the model, or by clicking
 //! it), the buttons opening the memories and the direction, who the user
-//! plays, and the cast, in the scene and elsewhere, those in the scene with
-//! what is on their minds ([`CastMember::mind`]). Clicking a member moves
+//! plays, and the cast, in the scene and elsewhere. What is on the mind of
+//! someone in the scene ([`CastMember::mind`]) takes the place of the line
+//! about them, so a crowd takes no more room; hovering tells it whole, on a
+//! card beside the panel. Clicking a member moves
 //! them into the scene or out of it; their ⋯ menu edits them, stores them
 //! in Characters or deletes them (see `dialog.rs`). Its footer opens the
 //! picker that adds characters from the library, or creates or generates
@@ -44,10 +46,14 @@ const FOOTER_H: f32 = 64.0;
 const BANNER_H: f32 = 132.0;
 /// How far text sits inside the panel's boxes: a row's portrait inset.
 const TEXT_INSET: f32 = 8.0;
-/// What is on a member's mind, under their row: the story's own voice.
-const MIND: Style = Style { font: FontId::SERIF_ITALIC, size: 13.0, line_height: 1.42 };
-/// Most lines of it shown.
-const MIND_LINES: usize = 4;
+/// What is on a member's mind, in their row: the story's own voice.
+const MIND: Style = Style { font: FontId::SERIF_ITALIC, ..theme::SMALL };
+/// The same told whole, on the card beside the panel.
+const MIND_WHOLE: Style = Style { font: FontId::SERIF_ITALIC, size: 14.5, line_height: 1.5 };
+/// Most lines the card holds.
+const MIND_LINES: usize = 10;
+/// Width of that card.
+const MIND_W: f32 = 280.0;
 /// Most lines of the scene the panel shows.
 const SCENE_LINES: f32 = 5.0;
 
@@ -496,7 +502,7 @@ impl Chat {
             p.rect(row, fade(t.hover, hover), theme::RADIUS);
             let note = persona_note.filter(|n| !n.is_empty()).unwrap_or_else(|| "Your character".to_owned());
             let path = self.library.portrait_path(&player.portrait);
-            person(p, row, (&player.name, &player.color, path.as_deref(), &note), (true, row.right() - 8.0));
+            person(p, row, (&player.name, &player.color, path.as_deref(), &note), (true, false, row.right() - 8.0));
             if hovered {
                 ui.cursor = CursorIcon::Pointer;
                 edit_you = ui.clicked(row);
@@ -509,6 +515,8 @@ impl Chat {
 
         // The cast: who is here, then who is elsewhere.
         let (mut clicked, mut anchor) = (None, None);
+        // Whose mind is read, from which row, and how far its card faded in.
+        let mut read: Option<(usize, Rect, f32)> = None;
         let (present, absent): (Vec<usize>, Vec<usize>) = (0..cast.len()).partition(|&i| cast[i].present);
         for (title, members, here) in [("In the scene", &present, true), ("Elsewhere", &absent, false)] {
             if !here && members.is_empty() {
@@ -535,26 +543,6 @@ impl Chat {
                 let member = &cast[index];
                 let row = Rect::new(x, y, content_w, MEMBER_H);
                 y += MEMBER_H + 2.0;
-                // What is on the mind of someone in the scene, under them.
-                if here && !member.mind.is_empty() && open_minds {
-                    let left = row.x + 8.0 + FACE + 12.0;
-                    let wrap = row.right() - 10.0 - left;
-                    let mut mind = p.layout(&member.mind, MIND, Some(wrap));
-                    mind.clamp(p.fonts, MIND_LINES, wrap);
-                    let shown = mind.height();
-                    let ink = theme::character_color(&t, &member.name, &member.color);
-                    if y < body.bottom() && y + shown > body.y {
-                        let saved = p.push_clip(Rect::new(left, y, row.right() - left, shown));
-                        p.text(&mind, left, y, mix(t.text_faint, ink, 0.3));
-                        p.set_clip(saved);
-                        p.rect(
-                            Rect::new(row.x + 8.0 + FACE * 0.5 - 1.0, y + 2.0, 2.0, shown - 4.0),
-                            fade(ink, 0.35),
-                            1.0,
-                        );
-                    }
-                    y += shown + 8.0;
-                }
                 if row.bottom() < body.y || row.y > body.bottom() {
                     continue;
                 }
@@ -566,10 +554,15 @@ impl Chat {
                 let dots = Rect::new(row.right() - 34.0, row.y + (MEMBER_H - 26.0) * 0.5, 26.0, 26.0);
                 let controls = hovered || menu_open;
                 let text_right = if controls { dots.x - 6.0 } else { row.right() - 8.0 };
+                // What is on their mind, while they are here; else who they are.
+                let thinking = here && open_minds && !member.mind.is_empty();
                 let about = summary(&member.name, &member.description);
-                let about = about.as_deref().unwrap_or("No description yet");
+                let about = if thinking { &member.mind } else { about.as_deref().unwrap_or("No description yet") };
+                if thinking && hovered && self.menu.is_none() {
+                    read = Some((index, row, hover));
+                }
                 let path = self.library.portrait_path(&member.portrait);
-                person(p, row, (&member.name, &member.color, path.as_deref(), about), (here, text_right));
+                person(p, row, (&member.name, &member.color, path.as_deref(), about), (here, thinking, text_right));
                 if controls {
                     let on_dots = ui.hovered(dots);
                     p.rect(dots, fade(t.active, if on_dots || menu_open { 1.0 } else { 0.0 }), theme::RADIUS_SM);
@@ -595,6 +588,11 @@ impl Chat {
         }
         p.set_clip(clip);
         self.cast_content_h = y - top + 8.0;
+        if let Some((index, row, shown)) = read {
+            let member = &cast[index];
+            let about = summary(&member.name, &member.description);
+            mind_card(p, (panel, row), member, about.as_deref(), shown);
+        }
 
         // The footer: adding characters, with the list fading out above it.
         p.gradient(Rect::new(body.x, footer.y - 24.0, body.w, 24.0), fade(t.panel, 0.0), t.panel, 0.0);
@@ -639,12 +637,13 @@ fn caption(p: &mut Painter, text: &str, x: f32, y: f32) -> f32 {
 
 /// Draws a person's row inside `row`: their portrait ringed in their colour
 /// (`color`, or one from their name; faded while they are not `here`),
-/// their name and a line about them, which ends at `right`.
+/// their name and a line about them (what they are `thinking`, in the
+/// story's voice), which ends at `right`.
 fn person(
     p: &mut Painter,
     row: Rect,
     (name, color, path, about): (&str, &str, Option<&str>, &str),
-    (here, right): (bool, f32),
+    (here, thinking, right): (bool, bool, f32),
 ) {
     let t = p.theme;
     let ink = theme::character_color(&t, name, color);
@@ -662,12 +661,36 @@ fn person(
     let width = (right - text_x).max(24.0);
     let mut label = p.layout(name, theme::LABEL, None);
     label.truncate(p.fonts, width);
-    let mut line = p.layout(about, theme::SMALL, None);
+    let mut line = p.layout(about, if thinking { MIND } else { theme::SMALL }, None);
     line.truncate(p.fonts, width);
     let block = label.height() + 2.0 + line.height();
     let top = row.y + (row.h - block) * 0.5;
     p.text(&label, text_x, top, if here { t.text } else { t.text_muted });
-    p.text(&line, text_x, top + label.height() + 2.0, t.text_faint);
+    let color = if thinking { mix(t.text_muted, ink, 0.35) } else { t.text_faint };
+    p.text(&line, text_x, top + label.height() + 2.0, color);
+}
+
+/// Draws the card telling what is on `member`'s mind whole, under who they
+/// are (`about`): left of the cast `panel`, level with their `row`, faded in
+/// as far as `shown`.
+fn mind_card(p: &mut Painter, (panel, row): (Rect, Rect), member: &CastMember, about: Option<&str>, shown: f32) {
+    let t = p.theme;
+    let ink = theme::character_color(&t, &member.name, &member.color);
+    let wrap = MIND_W - 32.0;
+    let mut who = p.layout(about.unwrap_or_default(), theme::SMALL, Some(wrap));
+    who.clamp(p.fonts, 3, wrap);
+    let who_h = if about.is_some() { who.height() + 10.0 } else { 0.0 };
+    let mut mind = p.layout(&member.mind, MIND_WHOLE, Some(wrap));
+    mind.clamp(p.fonts, MIND_LINES, wrap);
+    let h = who_h + mind.height() + 28.0;
+    let y = row.y.min(panel.bottom() - h - 12.0).max(panel.y + 12.0).round();
+    let card = Rect::new(panel.x - theme::GAP - MIND_W, y, MIND_W, h);
+    p.shadow(Rect::new(card.x, card.y + 6.0, card.w, card.h - 6.0), fade(t.shadow, shown), theme::RADIUS, 20.0);
+    p.bordered(card, fade(t.surface, shown), theme::RADIUS, 1.0, fade(t.border_strong, shown));
+    if about.is_some() {
+        p.text(&who, card.x + 16.0, card.y + 14.0, fade(t.text_muted, shown));
+    }
+    p.text(&mind, card.x + 16.0, card.y + 14.0 + who_h, fade(mix(t.text, ink, 0.35), shown));
 }
 
 /// A library character as a story's cast member, in the scene: a copy, so

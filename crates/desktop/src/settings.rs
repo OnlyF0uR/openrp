@@ -286,7 +286,7 @@ impl SettingsView {
                 {
                     picked.atmosphere = Atmosphere::at(i);
                 }
-                let about = "What the characters keep to themselves, under their names in the cast.";
+                let about = "What the characters keep to themselves, by their names in the cast.";
                 if let Some(i) = line(p, ui, icon::EYE, "Thoughts", about, &Thoughts::labels(), look.thoughts.index()) {
                     picked.thoughts = Thoughts::at(i);
                 }
