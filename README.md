@@ -142,9 +142,9 @@ cargo clippy --workspace --all-targets
   nothing shows nothing, and the model is asked again.
 - **Minds of their own**: with what they say, characters may note what they feel and want just
   now and do not say. It comes back to the model every turn, so a grudge or a crush outlives the
-  scene it began in, and the cast panel shows it in italics under their name (Settings ›
-  Appearance › **Thoughts** hides it, if you would rather find out). A reply undone takes its
-  changes of mind with it.
+  scene it began in. The cast panel shows it in italics by the name of everyone in the scene, one
+  line each however many they are; hover to read it whole (Settings › Appearance › **Thoughts**
+  hides it, if you would rather find out). A reply undone takes its changes of mind with it.
 - **Steer**: in the composer's toolbar, ways to move a story on without writing for your
   character: **Carry on without me** (`/go`), **Let time pass** (`/skip`), **Something
   unexpected** (`/twist`), **Someone arrives** (`/arrive`, in a story). Each is sent as an

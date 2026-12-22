@@ -158,6 +158,26 @@ fn snapshots() {
         let juno = starters::offered().nth(2).expect("a third starter");
         greeting.starting = Some(juno.name);
         greeting.starter_made(starters::make(starters::Pick::Person(juno), keep(&dir)).0, &mut Vec::new());
+        // Six in one scene, each with something on their mind.
+        let mut crowd = story(&dir);
+        for (i, (name, mind)) in [
+            ("Mira Vale", "The heron is her father's seal, and he has been dead nine years."),
+            ("Tobin Ashe", "Knows that seal. Hopes nobody asks him how, least of all Mira."),
+            ("Oren", "Counting the exits, and who has already used them."),
+            ("Sefa Lind", "Wants the letter more than she wants to be forgiven for taking it."),
+            ("Robin", "Sure they were followed here, and afraid to say so."),
+            ("Pell", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cast = &mut crowd.current().cast;
+            if i >= cast.len() {
+                let description = "A stranger at the market, dripping on the good rug.".into();
+                cast.push(CastMember { id: name.into(), name: name.into(), description, ..CastMember::default() });
+            }
+            (cast[i].present, cast[i].mind) = (true, mind.into());
+        }
         let screens = vec![
             ("empty", empty(&dir)),
             ("home", home(&dir)),
@@ -188,12 +208,17 @@ fn snapshots() {
             ("space", tale(&dir, 2, "The listening lab at the end of deck four, lights down, every screen awake.")),
             ("snow", tale(&dir, 3, "The throne room at dusk; snow blowing in through the broken window.")),
             ("greeting", greeting),
+            ("crowd", crowd),
         ];
         for (name, mut chat) in screens {
             if scenes.is_ok() && !wanted(&scenes, name) {
                 continue;
             }
             let (pixels, size) = frame(&mut gpu, &fonts, scheme, scale, &mut |p, ui, view| {
+                if name == "crowd" {
+                    // Reading the second mind.
+                    ui.mouse = (view.right() - 200.0, 567.0);
+                }
                 chat.draw(p, ui, view, scheme, &mut Vec::new());
             });
             write_png(&dir.join(format!("{name}-{}.png", scheme.key())), size, &pixels);
