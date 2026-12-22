@@ -133,23 +133,28 @@ impl Choice for Atmosphere {
     }
 }
 
-/// Whether the cast panel tells what is on the characters' minds.
+/// Whether the characters keep private thoughts between turns, and whether
+/// the cast panel tells them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Thoughts {
-    /// The user reads along with everyone.
+pub enum InnerLife {
+    /// They do, and the user reads along with everyone.
     #[default]
     Shown,
-    /// They find out in the story.
-    Hidden,
+    /// They do, and the user finds out in the story.
+    Secret,
+    /// They don't: the model is never asked for them nor sent any, which
+    /// leaves a small one less to keep track of.
+    Off,
 }
 
-impl Choice for Thoughts {
-    const ALL: &'static [Self] = &[Self::Shown, Self::Hidden];
+impl Choice for InnerLife {
+    const ALL: &'static [Self] = &[Self::Shown, Self::Secret, Self::Off];
 
     fn names(self) -> (&'static str, &'static str) {
         match self {
             Self::Shown => ("Shown", "thoughts"),
-            Self::Hidden => ("Hidden", "secrets"),
+            Self::Secret => ("Secret", "secrets"),
+            Self::Off => ("Off", "mindless"),
         }
     }
 }
@@ -165,8 +170,8 @@ pub struct Look {
     pub face: Face,
     /// What lies behind them.
     pub atmosphere: Atmosphere,
-    /// Whether the characters' minds are open books.
-    pub thoughts: Thoughts,
+    /// What becomes of the characters' private thoughts.
+    pub inner_life: InnerLife,
 }
 
 impl Look {
@@ -179,7 +184,7 @@ impl Look {
             size: Size::read(words),
             face: Face::read(words),
             atmosphere: Atmosphere::read(words),
-            thoughts: Thoughts::read(words),
+            inner_life: InnerLife::read(words),
         }
     }
 
@@ -191,9 +196,15 @@ impl Look {
             self.size.names().1,
             self.face.names().1,
             self.atmosphere.names().1,
-            self.thoughts.names().1,
+            self.inner_life.names().1,
         ];
         words.join(" ")
+    }
+
+    /// Whether the model keeps the characters' private thoughts.
+    #[must_use]
+    pub fn minds(self) -> bool {
+        self.inner_life != InnerLife::Off
     }
 
     /// The style the story's prose is set in.
@@ -308,7 +319,7 @@ mod tests {
             size: Size::Large,
             face: Face::Sans,
             atmosphere: Atmosphere::Still,
-            thoughts: Thoughts::Hidden,
+            inner_life: InnerLife::Off,
         };
         assert_eq!(Look::parse(Some(&look.key())), look);
         assert_eq!(Look::parse(None), Look::default());

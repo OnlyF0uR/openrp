@@ -526,6 +526,35 @@ mod tests {
     }
 
     #[test]
+    fn without_an_inner_life_no_thought_reaches_the_model() {
+        const THINKS: &str = r#"{"scene":"The woods.","introduce":[{"name":"Rue","description":"A girl from 11."}],"messages":[{"character":"Rue","text":"Hi."}],"minds":[{"character":"Rue","mind":"Misses home."}]}"#;
+        const AGAIN: &str = r#"{"scene":"","messages":[{"character":"Rue","text":"Run."}],"minds":[{"character":"Rue","mind":"Wants to flee."}]}"#;
+        // All a request says: its prompt, and its input with the state.
+        let sent = |job: &SendJob| format!("{}\n{:?}", job.instructions, job.input());
+        let mut chat = story();
+        assert!(sent(&answer(&mut chat, "Hello.", THINKS)).contains("speak's minds"));
+        assert_eq!(chat.current().cast[0].mind, "Misses home.");
+
+        let off = crate::look::Look { inner_life: crate::look::InnerLife::Off, ..crate::look::Look::default() };
+        chat.set_look(off);
+        let job = answer(&mut chat, "Who goes there?", AGAIN);
+        let said = sent(&job);
+        assert!(!job.minds && said.contains("A girl from 11.") && said.contains("The woods."));
+        assert!(!said.contains("minds") && !said.contains("Misses home."), "{said}");
+        // Thoughts it wrote unasked are not kept, in the cast or the call.
+        let conversation = chat.current();
+        assert_eq!(conversation.cast[0].mind, "Misses home.");
+        let last = conversation.entries.last().expect("the reply");
+        let arguments = &last.message.tool_calls[0].call.arguments;
+        assert!(arguments.contains("Run.") && !arguments.contains("Wants to flee."), "{arguments}");
+
+        // Back on, they go on from what they last had on their mind.
+        chat.set_look(crate::look::Look::default());
+        assert!(sent(&answer(&mut chat, "Wait.", AGAIN)).contains("- Rue: Misses home."));
+        assert_eq!(chat.current().cast[0].mind, "Wants to flee.");
+    }
+
+    #[test]
     fn a_branch_knows_only_what_was_known_then() {
         let mut chat = story();
         chat.current().memories = vec!["Rue is alone.".into(), "The lake is safe.".into()];

@@ -26,7 +26,7 @@ use winit::window::CursorIcon;
 use super::{Chat, Conversation, Entry, Load, Menu, MenuItem, Page, memories_label, tools};
 use crate::app::Action;
 use crate::library::{Kind, Record, portrait, shade, summary};
-use crate::look::Thoughts;
+use crate::look::InnerLife;
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::text::{FontId, Style};
 use crate::theme;
@@ -198,7 +198,7 @@ impl Chat {
             return super::stream::chat_prompt(partner, conversation.player.as_ref(), world);
         }
         let cast = conversation.prompt_cast.as_deref().unwrap_or(&conversation.cast);
-        super::stream::story_prompt(world, conversation.player.as_ref(), cast)
+        super::stream::story_prompt(world, conversation.player.as_ref(), cast, self.look.minds())
     }
 
     /// The story state sent after the latest message of conversation `id`:
@@ -219,9 +219,10 @@ impl Chat {
         let newcomers = said.filter(|e| !super::steer::is_nudge(&e.message.content)).map_or_else(Vec::new, |e| {
             super::names::unknown(&e.message.content, &conversation.cast, conversation.player.as_ref())
         });
+        let since = super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast);
         Some(super::stream::story_state(
             (conversation.player.as_ref().map(|p| p.name.as_str()), &newcomers),
-            (&conversation.cast, &super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast)),
+            (&conversation.cast, &since, self.look.minds()),
             &past,
             &conversation.scene,
             (conversation.direction, &conversation.note),
@@ -426,7 +427,7 @@ impl Chat {
         }
         self.cast_scroll = self.cast_scroll.clamp(0.0, (self.cast_content_h - body.h).max(0.0));
         let interactive = body.contains(ui.mouse);
-        let open_minds = self.look.thoughts == Thoughts::Shown;
+        let open_minds = self.look.inner_life == InnerLife::Shown;
         let (x, content_w) = (panel.x + theme::GAP, panel.w - 2.0 * theme::GAP);
         // Text lines up with what is inside the boxes: a row's portrait.
         let tx = x + TEXT_INSET;

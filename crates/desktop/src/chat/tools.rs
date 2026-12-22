@@ -69,9 +69,35 @@ const MIND_LIMIT: usize = 240;
 /// How every tool that makes a character asks for their name.
 const NAME: &str = "A personal name fitting the world, e.g. \"Bram Holloway\". Never a role (\"Bartender\", \"Guard 2\") or a group (\"Royal Guards\").";
 
-/// Every tool as (name, description, JSON Schema of its arguments).
+/// Every tool as (name, description, JSON Schema of its arguments);
+/// without `minds`, `speak` does not ask for the characters' thoughts.
 #[must_use]
-pub fn tool_definitions() -> Vec<(&'static str, &'static str, Value)> {
+pub fn tool_definitions(minds: bool) -> Vec<(&'static str, &'static str, Value)> {
+    let mut tools = every_tool();
+    if !minds {
+        for (_, _, schema) in tools.iter_mut().filter(|(name, ..)| *name == SPEAK) {
+            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+                properties.remove("minds");
+            }
+        }
+    }
+    tools
+}
+
+/// Takes the characters' thoughts out of a `speak` call: with their inner
+/// life off, none is kept, nor read back for the model to imitate.
+pub fn forget_minds(call: &mut ToolCall) {
+    if call.name != SPEAK || !call.arguments.contains("\"minds\"") {
+        return;
+    }
+    let Ok(mut args) = serde_json::from_str::<Value>(&call.arguments) else { return };
+    if args.as_object_mut().is_some_and(|args| args.remove("minds").is_some()) {
+        call.arguments = args.to_string();
+    }
+}
+
+/// The tools of [`tool_definitions`], asking for everything.
+fn every_tool() -> Vec<(&'static str, &'static str, Value)> {
     vec![
         (
             SPEAK,
@@ -1615,6 +1641,30 @@ mod tests {
         // Cut off before anything ran: speech only.
         reply.change = None;
         assert_eq!(reply_parts(&reply), [said("Katniss", "Go."), said("Rue", "Hi.")]);
+    }
+
+    #[test]
+    fn inner_life_can_be_switched_off() {
+        let asked = |minds| {
+            let tools = tool_definitions(minds);
+            let (.., schema) = tools.iter().find(|(name, ..)| *name == SPEAK).expect("speak");
+            (schema["properties"].get("minds").is_some(), schema["properties"].get("messages").is_some(), tools.len())
+        };
+        assert_eq!((asked(true), asked(false)), ((true, true, 4), (false, true, 4)));
+
+        let args = json!({ "scene": "", "messages": [{ "character": "Mara", "text": "Hm." }],
+            "minds": [{ "character": "Mara", "mind": "Wants the key." }] });
+        let mut speak = call(SPEAK, &args);
+        forget_minds(&mut speak);
+        let mut left = args.clone();
+        left.as_object_mut().expect("an object").remove("minds");
+        assert_eq!(serde_json::from_str::<Value>(&speak.arguments).expect("still JSON"), left);
+        // Nothing else is touched: other calls, broken ones, words that only say it.
+        for arguments in ["{\"minds\": [", "{ \"scene\": \"\\\"minds\\\"\" }"] {
+            let mut other = ToolCall { arguments: arguments.into(), ..speak.clone() };
+            forget_minds(&mut other);
+            assert_eq!(other.arguments, arguments);
+        }
     }
 
     #[test]
