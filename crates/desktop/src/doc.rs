@@ -730,7 +730,7 @@ fn scroll_code(
     interactive: bool,
 ) {
     let (scroll, drag, index) = state;
-    let max = content_w - body.w;
+    let max = (content_w - body.w).max(0.0);
     if interactive && ui.hovered(body) && ui.scroll_x != 0.0 {
         *scroll += ui.scroll_x;
         ui.scroll_x = 0.0;

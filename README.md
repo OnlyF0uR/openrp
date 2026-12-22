@@ -64,9 +64,8 @@ cargo clippy --workspace --all-targets
   it and clicking a character chats with them; **Edit** shows on hover. A character's form
   has **Generate**: the AI writes a name and a short description from whatever name or idea you
   typed (or anyone, if blank), for you to review and save; **Chat**; and **Play**, which asks
-  which world to meet them in. A world without a picture gets one: a landscape the app paints
-  from what its description speaks of (peaks, forest, sea, dunes, a city, space), the same every
-  time.
+  which world to meet them in. Pictures are yours to give: whatever has none is
+  a plain card with its initial.
 - **More than a description, out of sight until wanted**: under the description, sections open
   on click. A character's **Greetings**: their first message, which opens a story they are in
   before anyone writes, and alternates to swipe to with **‹ ›** (`{{user}}` and `{{char}}`
@@ -291,10 +290,9 @@ cargo clippy --workspace --all-targets
   window, double-click it to maximize; on Windows and Linux with its own minimize, maximize and
   close buttons, and the window's edges resize it; macOS keeps its traffic lights). Below it the
   sidebar and the cast panel sit on the window, and the page floats between them on a rounded
-  canvas. Behind a story lies its world's picture (behind a chat, a landscape in its character's
-  colour), fading into the page, and the weather its scene speaks of falls through it: rain, a
-  storm with its lightning, snow, fog, embers, petals, stars, motes of dust in the light. It moves slowly, and only while the
-  window is in front and in use (it settles when you leave it be); **Atmosphere** in the settings holds it still or turns it off. The
+  canvas. Where you gave a world a picture, it fades into the top of the page behind its stories,
+  only as strongly as leaves the text over it readable in every scheme; without one the page is plain,
+  and **Backdrop** in the settings turns it off. The
   sidebar lists the library (Worlds, Characters, Personas) and under it every chat (their face)
   and story (its world's picture), the pinned first; import, search and Home are icons over them, the
   settings an icon at its foot. Five schemes:
@@ -306,7 +304,7 @@ cargo clippy --workspace --all-targets
   to type another (Enter or a click elsewhere keeps it, Esc drops it).
 - **Settings**, a window over the page (Ctrl/Cmd+, or the cog; Esc, its cross or a click
   outside closes it) with a page per section: Appearance (the scheme; a story's
-  layout, typeface, text size, atmosphere and inner life; reasoning display),
+  layout, typeface, text size, backdrop and inner life; reasoning display),
   Models (a **background model** for memory reviews, summaries and generated characters: a
   cheaper one saves money, and summaries stay on the story's model when it holds less
   context; and the **memory span**, how many tokens of a story are sent word for word), Usage totals, Stories (deleting the unpinned ones, or all), and Provider (the saved providers, one in use; add, switch to or remove one, or forget the
@@ -388,11 +386,13 @@ cargo clippy --workspace --all-targets
   as PNGs to look at the design:
   `OPENRP_SNAPSHOTS=<folder> cargo test -p openrp snapshots -- --ignored`
   (`OPENRP_SCHEMES=black,white`, `OPENRP_SCENES=story,home` and `OPENRP_SCALE=2` narrow it down).
-- `scenery.rs`: the pictures the app paints: landscapes from a description and people in
-  silhouette, by seeded noise, on the image workers. A path starting `scenery:` names one, so they
-  go through the same atlas as files. `look.rs`: how a story is shown, and the weather in a scene's
-  words; the weather itself is one quad kind in the shader. `starters.rs`: who and where a new
-  library starts with.
+- `look.rs`: how a story is shown. `starters.rs`: who and where a new library starts with.
+  `hash.rs`: the quick hash behind the glyph and label tables.
+- `chat/bench.rs` times the frames of each screen, and of a story of 300 turns, on the processor:
+  `cargo test --release -p openrp bench -- --ignored --nocapture` (`OPENRP_BENCH=long` for some of
+  them). A label is laid out once and kept while it is drawn (`text.rs`, `Layouts`), and a long story
+  lays out what is in view first and the rest in the frames after (`chat/messages.rs`), so it opens
+  and resizes at once whatever its length.
 - `logo.rs`: the app's mark, the letters RP, as an outline drawn through the glyph atlas at any
   size (`Painter::logo`). The app icon (`assets/icon/`) and the logo in `branding/` are that
   mark on a dark tile, drawn again with

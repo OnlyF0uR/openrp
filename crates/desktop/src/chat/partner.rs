@@ -119,9 +119,7 @@ pub(super) fn intro_height(p: &Painter, width: f32, intro: &Intro) -> f32 {
 
 /// Height of who they are, at most [`ABOUT_LINES`].
 fn about_height(p: &Painter, about: &str, wrap: f32) -> f32 {
-    let mut layout = p.layout(about, theme::SMALL, Some(wrap));
-    layout.clamp(p.fonts, ABOUT_LINES, wrap);
-    layout.height()
+    p.lines(about, theme::SMALL, wrap, ABOUT_LINES).height()
 }
 
 /// Draws `intro` at `y`, centred in the column from `x`, `width` wide:
@@ -149,8 +147,7 @@ pub(super) fn draw_intro(
     y += name.height();
     if !intro.about.is_empty() {
         y += 8.0;
-        let mut about = p.layout(&intro.about, theme::SMALL, Some(wrap));
-        about.clamp(p.fonts, ABOUT_LINES, wrap);
+        let about = p.lines(&intro.about, theme::SMALL, wrap, ABOUT_LINES);
         p.text_centered(&about, cx - about.width() * 0.5, y, about.width(), t.text_muted);
         y += about.height();
     }

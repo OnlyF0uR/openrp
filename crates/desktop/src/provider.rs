@@ -3,6 +3,8 @@
 //! Anthropic's API or an OpenAI-compatible one, with presets for well-known
 //! ones. The connect screen and the settings both show it.
 
+use std::rc::Rc;
+
 use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -173,11 +175,9 @@ impl ProviderForm {
                     right = switch.x;
                 }
                 let text_w = right - 12.0 - (row.x + 14.0);
-                let mut title = p.layout(&name(url), theme::LABEL, None);
-                title.truncate(p.fonts, text_w);
+                let title = p.line(&name(url), theme::LABEL, text_w);
                 p.text(&title, row.x + 14.0, row.y + 8.0, t.text);
-                let mut address = p.layout(url.split_once("://").map_or(url, |(_, rest)| rest), theme::SMALL, None);
-                address.truncate(p.fonts, text_w);
+                let address = p.line(url.split_once("://").map_or(url, |(_, rest)| rest), theme::SMALL, text_w);
                 p.text(&address, row.x + 14.0, row.y + 28.0, t.text_muted);
             }
             if let Some(index) = forgotten {
@@ -220,7 +220,7 @@ impl ProviderForm {
     /// key stays inside its box, yet Enter moves on as in one-line fields.
     // ponytail: the key shows as typed; mask it once `Fields` can draw a
     // stand-in layout with mapped offsets.
-    fn layouts(&self, p: &Painter, width: f32) -> [(TextLayout, f32); 2] {
+    fn layouts(&self, p: &Painter, width: f32) -> [(Rc<TextLayout>, f32); 2] {
         [URL, KEY].map(|index| {
             let layout = p.layout(self.fields.text(index), theme::BODY, Some(width - 2.0 * FIELD_PAD.0));
             let h = layout.height().max(layout.line_height()) + 2.0 * FIELD_PAD.1;

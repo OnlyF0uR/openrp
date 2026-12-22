@@ -151,8 +151,7 @@ fn dropdown(p: &mut Painter, ui: &mut Ui, rect: Rect, (glyph, label): (Option<ch
         }
         None => 12.0,
     };
-    let mut text = p.layout(label, theme::LABEL, None);
-    text.truncate(p.fonts, rect.w - lead - 34.0);
+    let text = p.line(label, theme::LABEL, rect.w - lead - 34.0);
     p.text(&text, rect.x + lead, mid - text.height() * 0.5, t.text);
     icon::draw(p, icon::CHEVRON_DOWN, (rect.right() - 17.0, mid), 14.0, t.text_muted);
     if hovered {
@@ -948,8 +947,7 @@ impl Chat {
 
         let x = card.x + 24.0;
         let mut y = card.y + 24.0 - scroll;
-        let mut title = p.layout(&title, theme::TITLE, None);
-        title.truncate(p.fonts, inner);
+        let title = p.line(&title, theme::TITLE, inner);
         p.text(&title, x, y, t.text);
         y += 30.0;
         p.text(&note, x, y + 6.0, t.text_muted);
@@ -985,15 +983,13 @@ impl Chat {
                 p.bordered(Rect::new(face.x - 2.0, face.y - 2.0, 40.0, 40.0), [0.0; 4], 20.0, 1.5, fade(ink, 0.7));
                 let text_x = face.right() + 12.0;
                 let width = card.right() - 10.0 - text_x;
-                let mut label = p.layout(&record.name, theme::LABEL, None);
-                label.truncate(p.fonts, width);
+                let label = p.line(&record.name, theme::LABEL, width);
                 let about = if record.comment.is_empty() {
                     summary(&record.name, &record.description).unwrap_or_else(|| "No description".to_owned())
                 } else {
                     record.comment.clone()
                 };
-                let mut note = p.layout(&about, theme::SMALL, None);
-                note.truncate(p.fonts, width);
+                let note = p.line(&about, theme::SMALL, width);
                 let block = label.height() + 1.0 + note.height();
                 let line_y = card.y + ((PERSONA_H - block) * 0.5).round();
                 p.text(&label, text_x, line_y, t.text);

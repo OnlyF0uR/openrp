@@ -1,4 +1,4 @@
-//! How a story is shown: its layout, its type and how alive its page is.
+//! How a story is shown: its layout, its type and what lies behind it.
 //! Picked in Settings › Appearance, kept as one line of the config
 //! (`look`): the key of every choice, in any order, so a build that knows
 //! fewer (or more) reads the ones it shares.
@@ -111,24 +111,22 @@ impl Choice for Face {
 
 /// What lies behind a story.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Atmosphere {
-    /// A plain page.
-    Off,
-    /// The world's picture, and the scene's weather holding still.
-    Still,
-    /// The same, moving.
+pub enum Backdrop {
+    /// The picture its world was given, sinking into the page; a world
+    /// without one leaves the page plain.
     #[default]
-    Living,
+    Picture,
+    /// A plain page.
+    Plain,
 }
 
-impl Choice for Atmosphere {
-    const ALL: &'static [Self] = &[Self::Off, Self::Still, Self::Living];
+impl Choice for Backdrop {
+    const ALL: &'static [Self] = &[Self::Picture, Self::Plain];
 
     fn names(self) -> (&'static str, &'static str) {
         match self {
-            Self::Off => ("Off", "plain"),
-            Self::Still => ("Still", "still"),
-            Self::Living => ("Living", "living"),
+            Self::Picture => ("Picture", "picture"),
+            Self::Plain => ("Plain", "plain"),
         }
     }
 }
@@ -169,7 +167,7 @@ pub struct Look {
     /// In which face.
     pub face: Face,
     /// What lies behind them.
-    pub atmosphere: Atmosphere,
+    pub backdrop: Backdrop,
     /// What becomes of the characters' private thoughts.
     pub inner_life: InnerLife,
 }
@@ -183,7 +181,7 @@ impl Look {
             layout: Layout::read(words),
             size: Size::read(words),
             face: Face::read(words),
-            atmosphere: Atmosphere::read(words),
+            backdrop: Backdrop::read(words),
             inner_life: InnerLife::read(words),
         }
     }
@@ -195,7 +193,7 @@ impl Look {
             self.layout.names().1,
             self.size.names().1,
             self.face.names().1,
-            self.atmosphere.names().1,
+            self.backdrop.names().1,
             self.inner_life.names().1,
         ];
         words.join(" ")
@@ -231,83 +229,6 @@ impl Look {
     }
 }
 
-/// The weather a scene has, drawn behind its story.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weather {
-    /// Steady rain.
-    Rain,
-    /// Rain, and the sky lighting up far away.
-    Storm,
-    /// Slow flakes.
-    Snow,
-    /// Banks of mist.
-    Fog,
-    /// Sparks rising from a fire.
-    Embers,
-    /// Blossom or leaves on the wind.
-    Petals,
-    /// A clear night sky.
-    Stars,
-    /// Dust in the light, or fireflies.
-    Motes,
-}
-
-/// Words that mean each weather, the most telling first: a scene in "a
-/// snowstorm" snows, one with "a fire crackling while it rains" rains.
-const SIGNS: [(Weather, &[&str]); 8] = [
-    (Weather::Snow, &["snow", "snowing", "snowfall", "snowstorm", "blizzard", "snowy", "snowflakes", "sleet"]),
-    (Weather::Storm, &["storm", "thunder", "thunderstorm", "lightning", "tempest", "hurricane", "stormy"]),
-    (Weather::Rain, &["rain", "raining", "rainy", "drizzle", "downpour", "drizzling", "rainfall", "rains"]),
-    (Weather::Fog, &["fog", "foggy", "mist", "misty", "haze", "smog", "steam", "steamy"]),
-    (Weather::Petals, &["petals", "blossom", "blossoms", "cherry", "orchard", "garden", "meadow", "autumn", "leaves"]),
-    (
-        Weather::Embers,
-        &["embers", "ember", "campfire", "bonfire", "forge", "fire", "flames", "burning", "volcano", "lava", "pyre"],
-    ),
-    (
-        Weather::Stars,
-        &["stars", "starlit", "starry", "space", "orbit", "starship", "spaceship", "constellations", "moonlit", "moon"],
-    ),
-    (
-        Weather::Motes,
-        &["fireflies", "dust", "candle", "candles", "candlelight", "lantern", "lanterns", "attic", "library"],
-    ),
-];
-
-impl Weather {
-    /// The weather `scene` tells of, if it does.
-    #[must_use]
-    pub fn of(scene: &str) -> Option<Self> {
-        let lower = scene.to_lowercase();
-        let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-        let told = |sign: &&str| {
-            words.iter().enumerate().any(|(i, word)| {
-                // "no rain", "the rain has stopped": it does not.
-                let denied = i > 0 && matches!(words[i - 1], "no" | "without" | "not" | "never");
-                let over =
-                    words.iter().skip(i + 1).take(3).any(|w| matches!(*w, "stopped" | "ended" | "over" | "gone"));
-                word == sign && !denied && !over
-            })
-        };
-        SIGNS.iter().find(|(_, signs)| signs.iter().any(&told)).map(|(weather, _)| *weather)
-    }
-
-    /// Its number in the shader.
-    #[must_use]
-    pub fn code(self) -> f32 {
-        match self {
-            Self::Rain => 1.0,
-            Self::Storm => 2.0,
-            Self::Snow => 3.0,
-            Self::Fog => 4.0,
-            Self::Embers => 5.0,
-            Self::Petals => 6.0,
-            Self::Stars => 7.0,
-            Self::Motes => 8.0,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,7 +239,7 @@ mod tests {
             layout: Layout::Novel,
             size: Size::Large,
             face: Face::Sans,
-            atmosphere: Atmosphere::Still,
+            backdrop: Backdrop::Plain,
             inner_life: InnerLife::Off,
         };
         assert_eq!(Look::parse(Some(&look.key())), look);
@@ -326,18 +247,5 @@ mod tests {
         // Unknown words and missing ones cost only themselves.
         assert_eq!(Look::parse(Some("novel gigantic")), Look { layout: Layout::Novel, ..Look::default() });
         assert!((Look::default().prose().size - theme::PROSE.size).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn a_scene_tells_its_weather() {
-        let of = Weather::of;
-        assert_eq!(of("The night market; paper lanterns, rain on canvas awnings."), Some(Weather::Rain));
-        assert_eq!(of("A cabin in a blizzard, the fire burning low"), Some(Weather::Snow));
-        assert_eq!(of("The bridge of a starship"), Some(Weather::Stars));
-        assert_eq!(of("The courtyard. The rain has stopped."), None);
-        assert_eq!(of("A hall with no fire"), None);
-        // Whole words: a train is no rain.
-        assert_eq!(of("On the train to Brno"), None);
-        assert_eq!(of(""), None);
     }
 }

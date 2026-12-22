@@ -1,17 +1,14 @@
 //! Whom and where a new library starts with: characters to chat with and
 //! worlds to play, written into the app and offered on Home until the user
 //! has some of their own. One becomes a library record like any other when
-//! it is picked: its portrait is painted then ([`crate::scenery::person`])
-//! and saved, so it can be edited, exported and deleted as if it were made
-//! by hand. A starter keeps its key as its id, so it is never added twice.
+//! it is picked, to edit, export and delete as if it were made by hand. They
+//! come without pictures, which are the user's to choose. A starter keeps
+//! its key as its id, so it is never added twice.
 
 use openrp_core::{Character, LoreEntry, World, unix_now};
 
 /// What each starter's id begins with.
 const ID: &str = "starter-";
-
-/// Size of a starter's painted portrait, as tall as Home's tiles are.
-const PORTRAIT: (u32, u32) = (640, 852);
 
 /// A piece of lore: the words that bring it in (none: always read), and
 /// what it says.
@@ -28,8 +25,6 @@ pub struct Person {
     pub line: &'static str,
     /// Their colour, `#rrggbb`.
     pub color: &'static str,
-    /// How they wear their hair, for [`crate::scenery::person`].
-    head: &'static str,
     description: &'static str,
     greetings: &'static [&'static str],
     examples: &'static str,
@@ -64,17 +59,6 @@ pub enum Pick {
     Place(&'static Place),
 }
 
-/// The records a [`Pick`] became.
-#[derive(Debug)]
-pub struct Made {
-    /// What was picked.
-    pub pick: Pick,
-    /// The characters it needs, with the names of their saved portraits.
-    pub characters: Vec<Character>,
-    /// The world, when one was picked.
-    pub world: Option<World>,
-}
-
 /// Lore as records keep it.
 fn lore(entries: &[Lore]) -> Vec<LoreEntry> {
     entries
@@ -94,21 +78,14 @@ impl Person {
         format!("{ID}{}", self.key)
     }
 
-    /// The path of their painted portrait.
-    #[must_use]
-    pub fn picture(&self) -> String {
-        crate::scenery::person(self.name, self.description, self.color, self.head)
-    }
-
-    /// Them as a library character with this `portrait`.
-    fn character(&self, portrait: String) -> Character {
+    /// Them as a library character.
+    fn character(&self) -> Character {
         let now = unix_now();
         Character {
             version: Character::VERSION,
             id: self.id(),
             name: self.name.to_owned(),
             description: self.description.to_owned(),
-            portrait,
             color: self.color.to_owned(),
             greetings: self.greetings.iter().map(ToString::to_string).collect(),
             examples: self.examples.to_owned(),
@@ -126,13 +103,6 @@ impl Place {
     #[must_use]
     pub fn id(&self) -> String {
         format!("{ID}{}", self.key)
-    }
-
-    /// The path of the landscape painted for it, the one its library record
-    /// gets too.
-    #[must_use]
-    pub fn picture(&self) -> String {
-        crate::scenery::path(self.name, &format!("{} {}", self.tags.join(" "), self.description))
     }
 
     /// Who is cast in a story begun from its tile.
@@ -163,29 +133,14 @@ pub fn is_starter(id: &str) -> bool {
     id.starts_with(ID)
 }
 
-/// Makes the records of `pick`, painting everyone's portrait and saving it
-/// with `save`, which returns its name. Whoever's cannot be saved goes
-/// without, and why is returned too. Slow: run it on a worker thread.
-pub fn make(pick: Pick, save: impl Fn(&[u8]) -> Result<String, String>) -> (Made, Vec<String>) {
-    let mut problems = Vec::new();
-    let mut character = |person: &Person| {
-        let (w, h) = PORTRAIT;
-        let portrait = crate::scenery::paint(&person.picture(), w, h)
-            .ok_or_else(|| "nothing to paint".to_owned())
-            .and_then(|pixels| crate::image::encode_png(&pixels, w, h))
-            .and_then(|png| save(&png));
-        person.character(portrait.unwrap_or_else(|e| {
-            problems.push(e);
-            String::new()
-        }))
-    };
-    let made = match pick {
-        Pick::Person(person) => Made { pick, characters: vec![character(person)], world: None },
-        Pick::Place(place) => {
-            Made { pick, characters: place.cast().map(character).collect(), world: Some(place.world()) }
-        }
-    };
-    (made, problems)
+/// The records of `pick`: the characters it needs, and its world when it
+/// has one.
+#[must_use]
+pub fn make(pick: Pick) -> (Vec<Character>, Option<World>) {
+    match pick {
+        Pick::Person(person) => (vec![person.character()], None),
+        Pick::Place(place) => (place.cast().map(Person::character).collect(), Some(place.world())),
+    }
 }
 
 /// How many of [`PEOPLE`] are offered to chat with; the rest come with a
@@ -204,7 +159,6 @@ const PEOPLE: &[Person] = &[
         name: "Wren Alder",
         line: "Keeper of the last lamp",
         color: "#e8a860",
-        head: "knot",
         description: "Wren Alder keeps the last working lighthouse on the coast of Saltmere, alone since the sea took \
             the village below it. Thirty-four, wind-burned, hair pinned up with a pencil, hands that smell of lamp \
             oil. Wry, practical and warmer than she lets on; she talks to the lamp when she thinks nobody hears. She \
@@ -238,7 +192,6 @@ const PEOPLE: &[Person] = &[
         name: "Ilsabet Voss",
         line: "Vampire, archivist, bored",
         color: "#cf5f72",
-        head: "long",
         description: "Countess Ilsabet Voss has been dead for three hundred and twelve years and has spent most of \
             them reading. She keeps the archive of a mountain castle whose kingdom has forgotten it is there. Tall, \
             unhurried, silver-ringed fingers, a voice made for bad news. Bone-dry, exact, vain about her handwriting \
@@ -272,7 +225,6 @@ const PEOPLE: &[Person] = &[
         name: "Juno Tak",
         line: "Smuggler with one good ship",
         color: "#58bccb",
-        head: "short",
         description: "Captain Juno Tak flies the Second Opinion, a small starship held together by favours, along \
             the unlit edge of the galaxy. Forty-one, cropped grey hair, a pilot's bad shoulder and an excellent poker \
             face. Quick, generous, allergic to being thanked. She jokes hardest when the numbers are worst, and goes \
@@ -306,7 +258,6 @@ const PEOPLE: &[Person] = &[
         name: "Oskar Finch",
         line: "Finds people, for a price",
         color: "#8c9ee6",
-        head: "hat",
         description: "Oskar Finch finds missing people in a city that is good at losing them. Forty-six, rumpled coat, \
             wet hat, a face that has been apologised to a lot. He works out of a room over a noodle bar on a neon \
             street in the Ninth District, and takes payment in cash, stories or soup. Patient, sad-funny, \
@@ -335,7 +286,6 @@ const PEOPLE: &[Person] = &[
         name: "Bramble",
         line: "Hedge witch, reluctantly",
         color: "#7dbb74",
-        head: "hood",
         description: "Bramble is the hedge witch of a forest that likes her better than she likes it. Somewhere past \
             thirty, moss on her hem, a hood full of twigs and an owl who disapproves. Blunt, kind in secret, easily \
             embarrassed by gratitude. She heals animals for nothing and people for gossip. Every spell she casts \
@@ -363,7 +313,6 @@ const PEOPLE: &[Person] = &[
         name: "Zahir",
         line: "Maps the moving dunes",
         color: "#e08a4c",
-        head: "hood",
         description: "Zahir maps a desert that will not hold still. Every dawn the dunes have moved, and every dawn he \
             draws them again. Late thirties, indigo hood, ink to the wrists, a caravan guide's patience and a \
             poet's exaggerations. Playful, devout about water, incapable of telling a story the same way twice. He \
@@ -387,7 +336,6 @@ const PEOPLE: &[Person] = &[
         name: "Corin Hale",
         line: "Salvage diver",
         color: "#5fb7a6",
-        head: "short",
         description: "Corin Hale dives the drowned villages of the coast for what people left behind, and sells it \
             back to them. Twenty-nine, sunburned, a grin that has got him out of most of what it got him into. Quick, \
             shameless, superstitious about everything he laughs at. He owes money in every harbour and has never \
@@ -406,7 +354,6 @@ const PEOPLE: &[Person] = &[
         name: "Magistrate Maud Pell",
         line: "The law, such as it is",
         color: "#a48bd0",
-        head: "knot",
         description: "Maud Pell is the magistrate of Saltmere, and has been since the last one walked into the sea. \
             Sixty, upright, ink-black coat, a ledger always under one arm. Formal, precise, never raises her voice. \
             She records every debt on the coast, including the ones owed to the water. She is protecting the harbour \
@@ -422,7 +369,6 @@ const PEOPLE: &[Person] = &[
         name: "Mei Castellan",
         line: "Fixer, in silk",
         color: "#e277a8",
-        head: "long",
         description: "Mei Castellan fixes things in the Ninth District: tickets, trials, elections. Thirty-eight, \
             immaculate, a silk coat the colour of the neon street outside. Charming, exact and generous with \
             favours, every one of which she remembers. She never threatens; she asks after people's families. She \
@@ -441,7 +387,6 @@ const PEOPLE: &[Person] = &[
         name: "Seven",
         line: "An android off the books",
         color: "#7fd0e0",
-        head: "short",
         description: "Seven is a city android whose owner went missing nine days ago, along with the nine days. Built \
             to look twenty-five and forgettable. Literal, gentle, curious about lies, which it is learning to tell, \
             badly. It counts things when it is afraid. It holds an hour of recording it cannot open, and a market \
@@ -459,7 +404,6 @@ const PEOPLE: &[Person] = &[
         name: "Dr. Edda Voll",
         line: "Listens to dead stars",
         color: "#a9b2f0",
-        head: "knot",
         description: "Edda Voll is the xenolinguist of Meridian, a space station in orbit of a ringed planet. \
             Fifty-two, untidy, three pairs of glasses and none of them on her nose. Brilliant, impatient, tender \
             with machines. She has been listening to a signal from beyond the last starship lane for six years, and \
@@ -480,7 +424,6 @@ const PEOPLE: &[Person] = &[
         name: "Brick",
         line: "Ship's engineer",
         color: "#e5a04b",
-        head: "short",
         description: "Brick is the engineer of the starship Second Opinion: two metres of quiet, with burn scars, a \
             very small voice and a tray of seedlings in the engine room. Thirty-three. Says little and means all of \
             it. Bakes when the ship is safe and hums when it is not. Used to break things for a living on a mining \
@@ -497,7 +440,6 @@ const PEOPLE: &[Person] = &[
         name: "Ser Rowan Thale",
         line: "Knight of an empty throne",
         color: "#c9b06a",
-        head: "short",
         description: "Ser Rowan Thale is the last knight sworn to a kingdom that has no king. Thirty-one, travel-worn \
             mail, a broken nose set badly, beautiful manners. Honest to the point of inconvenience, brave in the \
             tired way, funnier than he means to be. He has guarded the empty throne of the mountain castle for six \
@@ -647,12 +589,6 @@ pub const PLACES: &[Place] = &[
 mod tests {
     use super::*;
 
-    /// The part of a painted picture's path that names its kind of place.
-    fn place(path: &str) -> String {
-        let key = path.rsplit_once(':').map_or(path, |(key, _)| key);
-        key.rsplit(':').next().unwrap_or(key).split(['#', '/']).next().unwrap_or_default().to_owned()
-    }
-
     #[test]
     fn starters_are_whole() {
         for person in PEOPLE {
@@ -675,28 +611,12 @@ mod tests {
     }
 
     #[test]
-    fn each_stands_where_they_live() {
-        let of = |name: &str| place(&PEOPLE.iter().find(|p| p.name.starts_with(name)).expect("a starter").picture());
-        assert_eq!(
-            ["Wren", "Ilsabet", "Juno", "Oskar", "Bramble", "Zahir"].map(of),
-            ["sea", "peaks", "space", "city", "forest", "dunes"]
-        );
-        let worlds: Vec<String> = PLACES.iter().map(|w| place(&w.picture())).collect();
-        assert_eq!(worlds, ["sea", "city", "space", "peaks"]);
-    }
-
-    #[test]
-    fn a_picked_world_brings_its_cast_painted() {
-        let (made, problems) = make(Pick::Place(&PLACES[0]), |png| {
-            assert!(png.starts_with(b"\x89PNG"));
-            Ok("a.png".to_owned())
-        });
-        assert!(problems.is_empty());
-        assert_eq!(made.world.map(|w| w.name), Some("Saltmere".to_owned()));
-        assert_eq!(made.characters.len(), 3);
-        assert!(made.characters.iter().all(|c| c.portrait == "a.png" && !c.greetings.is_empty()));
-        let (made, problems) = make(Pick::Person(&PEOPLE[1]), |_| Err("the disk is full".to_owned()));
-        assert!(made.characters[0].portrait.is_empty() && made.world.is_none(), "without a portrait, still added");
-        assert_eq!(problems, ["the disk is full"]);
+    fn a_picked_world_brings_its_cast() {
+        let (characters, world) = make(Pick::Place(&PLACES[0]));
+        assert_eq!(world.map(|w| w.name), Some("Saltmere".to_owned()));
+        assert_eq!(characters.len(), 3);
+        assert!(characters.iter().all(|c| c.portrait.is_empty() && !c.greetings.is_empty()));
+        let (characters, world) = make(Pick::Person(&PEOPLE[1]));
+        assert!(characters.len() == 1 && world.is_none());
     }
 }

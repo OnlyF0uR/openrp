@@ -262,8 +262,8 @@ pub mod icon {
     pub const ARCHIVE: char = '\u{e041}';
     /// A letter (`type`): how the story is set.
     pub const TYPE: char = '\u{e198}';
-    /// A cloud with rain: the weather behind a story.
-    pub const CLOUD_RAIN: char = '\u{e08e}';
+    /// A picture (`image`): what lies behind a story.
+    pub const IMAGE: char = '\u{e0f6}';
     /// A clock turning back (`history`): what is remembered.
     pub const HISTORY: char = '\u{e1f5}';
     /// A branch (`git-branch`): another way a story could go.
@@ -463,10 +463,8 @@ pub fn row(p: &mut Painter, rect: Rect, glyph: char, title: &str, detail: &str, 
     p.bordered(badge, t.hover, 9.5, 1.0, t.border_strong);
     icon::draw(p, glyph, (badge.x + 17.0, badge.y + 17.0), 16.0, t.text);
     let width = rect.w - 70.0 - room;
-    let mut title = p.layout(title, theme::LABEL, None);
-    title.truncate(p.fonts, width);
-    let mut detail = p.layout(detail, theme::TINY, None);
-    detail.truncate(p.fonts, width);
+    let title = p.line(title, theme::LABEL, width);
+    let detail = p.line(detail, theme::TINY, width);
     p.text(&title, rect.x + 58.0, rect.y + rect.h * 0.5 - 17.0, t.text);
     p.text(&detail, rect.x + 58.0, rect.y + rect.h * 0.5 + 3.0, t.text_faint);
 }

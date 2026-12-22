@@ -496,8 +496,7 @@ impl Chat {
         // Title, what it is for, and the search.
         let (x, inner) = (card.x + 24.0, card.w - 48.0);
         let mut y = card.y + 22.0;
-        let mut title = p.layout(&content.title, theme::TITLE, None);
-        title.truncate(p.fonts, inner);
+        let title = p.line(&content.title, theme::TITLE, inner);
         p.text(&title, x, y, t.text);
         y += title.height() + 4.0;
         let blurb = p.layout(&content.blurb, theme::SMALL, Some(inner));
@@ -515,9 +514,9 @@ impl Chat {
         p.text(&count, field.right() - 12.0 - count.width(), field.y + (field.h - count.height()) * 0.5, t.text_faint);
         let field_w = field.w - 64.0 - count.width();
         let (text, color) = if query.is_empty() { (content.header.0.as_str(), t.text_faint) } else { (query, t.text) };
-        let mut layout = p.layout(text, theme::BODY, None);
-        let caret_x = if query.is_empty() { 0.0 } else { layout.caret(self.menu_query.cursor()).0 };
-        layout.truncate(p.fonts, field_w);
+        let layout = p.line(text, theme::BODY, field_w);
+        let whole = p.layout(text, theme::BODY, None);
+        let caret_x = if query.is_empty() { 0.0 } else { whole.caret(self.menu_query.cursor()).0 };
         icon::draw(p, icon::SEARCH, (field.x + 20.0, field.y + field.h * 0.5), 16.0, t.text_faint);
         let origin = (field.x + 38.0, field.y + (field.h - layout.height()) * 0.5);
         p.text(&layout, origin.0, origin.1, color);
@@ -589,12 +588,9 @@ impl Chat {
             let text_x = face.right() + 16.0;
             let right = row.right() - if item.selected { 40.0 } else { 14.0 };
             let width = (right - text_x).max(24.0);
-            let mut name = p.layout(&item.label, theme::LABEL, None);
-            name.truncate(p.fonts, width - if item.favorite { 20.0 } else { 0.0 });
-            let mut note = p.layout(&item.detail, theme::SMALL, None);
-            note.truncate(p.fonts, width);
-            let mut about = p.layout(&item.summary, theme::TINY, None);
-            about.truncate(p.fonts, width);
+            let name = p.line(&item.label, theme::LABEL, width - if item.favorite { 20.0 } else { 0.0 });
+            let note = p.line(&item.detail, theme::SMALL, width);
+            let about = p.line(&item.summary, theme::TINY, width);
             let lines = [(&name, 0.0), (&note, 1.0), (&about, 1.0)];
             let block: f32 = lines.iter().filter(|(l, _)| l.width() > 0.0).map(|(l, gap)| l.height() + gap).sum();
             let mut line_y = row.y + ((row.h - block) * 0.5).round();
@@ -671,9 +667,9 @@ impl Chat {
             let field_w = area.w - 60.0 - note.width();
             let (text, color) =
                 if query.is_empty() { (content.header.0.as_str(), t.text_faint) } else { (query, t.text) };
-            let mut layout = p.layout(text, theme::SMALL, None);
-            let caret_x = if query.is_empty() { 0.0 } else { layout.caret(self.menu_query.cursor()).0 };
-            layout.truncate(p.fonts, field_w);
+            let layout = p.line(text, theme::SMALL, field_w);
+            let whole = p.layout(text, theme::SMALL, None);
+            let caret_x = if query.is_empty() { 0.0 } else { whole.caret(self.menu_query.cursor()).0 };
             icon::draw(p, icon::SEARCH, (area.x + 19.0, area.y + header_h * 0.5), 14.0, t.text_faint);
             let origin = (area.x + 34.0, area.y + (header_h - layout.height()) * 0.5);
             p.text(&layout, origin.0, origin.1, color);
@@ -694,8 +690,7 @@ impl Chat {
         let list = Rect::new(area.x, area.y + header_h + pad, area.w, area.h - header_h - 2.0 * pad);
         if rows.is_empty() {
             let empty = if content.items.is_empty() { content.empty.as_str() } else { "Nothing matches." };
-            let mut text = p.layout(empty, theme::SMALL, None);
-            text.truncate(p.fonts, list.w - 24.0);
+            let text = p.line(empty, theme::SMALL, list.w - 24.0);
             p.text(&text, list.x + 12.0, list.y + 7.0, t.text_muted);
             return None;
         }
@@ -734,11 +729,9 @@ impl Chat {
             if item.selected {
                 p.mark_centered("✓", theme::SMALL, Rect::new(row.x + 4.0, row.y, 16.0, row.h), t.accent);
             }
-            let mut detail = p.layout(&item.detail, theme::SMALL, None);
-            detail.truncate(p.fonts, (row.w * 0.5).max(60.0));
+            let detail = p.line(&item.detail, theme::SMALL, (row.w * 0.5).max(60.0));
             p.text(&detail, row.right() - 10.0 - detail.width(), centre(&detail), t.text_faint);
-            let mut label = p.layout(&item.label, theme::SMALL, None);
-            label.truncate(p.fonts, row.right() - label_x - 26.0 - detail.width());
+            let label = p.line(&item.label, theme::SMALL, row.right() - label_x - 26.0 - detail.width());
             p.text(&label, label_x, centre(&label), t.text);
 
             if hovered {

@@ -1,6 +1,9 @@
 //! The message list: Markdown replies, prompts, the
 //! reasoning block, selection and scrolling.
 
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use winit::window::CursorIcon;
 
 use super::stream::MAX_RETRIES;
@@ -56,6 +59,10 @@ const PART_GAP: f32 = 16.0;
 const SCENE_INSET: f32 = 48.0;
 /// Height of a scene card's ornament, above its text.
 const SCENE_RULE: f32 = 24.0;
+/// How long a frame may take to lay out messages out of view. A long story
+/// takes several times as long, which would be felt when it opens and on
+/// every frame of a window being resized.
+const AHEAD: Duration = Duration::from_millis(4);
 /// How far something new rises as it fades in.
 const RISE: f32 = 8.0;
 
@@ -95,7 +102,9 @@ fn bubble(layout: Layout, (x, y): (f32, f32), width: f32, doc: &Doc, mine: bool)
     if layout == Layout::Novel {
         return Rect::new(x + MARGIN, y, width - MARGIN, height);
     }
-    let w = (doc.content_width().ceil() + 2.0 * pad.0).clamp(56.0, said_wrap(layout, width) + 2.0 * pad.0);
+    // No wider than the column, but at least a bubble: in a window squeezed
+    // to nothing the column is narrower than that.
+    let w = (doc.content_width().ceil() + 2.0 * pad.0).min(said_wrap(layout, width) + 2.0 * pad.0).max(56.0);
     let left = if mine { x + width - inset(layout) - w } else { x + inset(layout) };
     Rect::new(left, y, w, height)
 }
@@ -121,6 +130,17 @@ impl Entry {
     /// Whether the entry shows as character bubbles and notes.
     fn bubbles(&self) -> bool {
         !self.parts.is_empty() && !self.boxed() && !self.message.compaction
+    }
+
+    /// About how high it is in a column `width` wide, without laying it out:
+    /// as high as it was last, or as text of its length tends to be.
+    fn guess_height(&self, width: f32) -> f32 {
+        let written = |calls: &[openrp_core::ToolResult]| calls.iter().map(|r| r.call.arguments.len()).sum::<usize>();
+        self.height.unwrap_or_else(|| {
+            let letters = self.message.content.len() + written(&self.message.tool_calls);
+            let lines = (letters as f32 * 8.0 / width.max(80.0)).ceil();
+            lines * 26.0 + NAME_H + 2.0 * BOX_PAD.1
+        })
     }
 
     /// Lays out stale parts at `width`; returns their height.
@@ -323,7 +343,7 @@ impl Chat {
                     self.draw_home(p, ui, view, actions);
                     return;
                 };
-                let path = world.map(|w| self.library.world_picture(w));
+                let path = world.and_then(|w| self.library.picture(w));
                 draw_empty(p, view, (world.map_or("A deleted world", |w| w.name.as_str()), path.as_deref()));
                 return;
             }
@@ -359,7 +379,7 @@ impl Chat {
         let slots: Vec<(u64, Option<String>)> =
             edit.as_ref().map_or_default(|e| e.slots.iter().map(|s| (s.entry, s.character.clone())).collect());
         let field_w = |character: &Option<String>| if character.is_some() { width - inset(look.layout) } else { width };
-        let mut edit_layouts: Vec<Option<TextLayout>> = edit.as_ref().map_or_default(|e| {
+        let mut edit_layouts: Vec<Option<Rc<TextLayout>>> = edit.as_ref().map_or_default(|e| {
             slots
                 .iter()
                 .enumerate()
@@ -384,8 +404,6 @@ impl Chat {
             (!rows.is_empty())
                 .then(|| rows.iter().sum::<f32>() + gaps + if last_edited == Some(id) { EDIT_BAR } else { 0.0 })
         };
-        let editable: Vec<bool> =
-            anchors.iter().map(|t| t.as_ref().is_some_and(|t| turns::has_editable(&conversation.entries, t))).collect();
         // Regenerate sends the last prompt again: there must be one.
         let regen_ok = conversation.entries.iter().any(|e| e.message.role == Role::User);
         // The last prompt's replies, to swipe between: (shown, how many).
@@ -399,39 +417,67 @@ impl Chat {
         let more = conversation.extendable();
         let player = conversation.player.clone();
 
-        // Measure everything (layouts are cached) to know the scroll range.
-        let mut content_h = 24.0 + intro_h + footer_h;
-        for (index, entry) in conversation.entries.iter_mut().enumerate() {
+        // Everything's height, to know the scroll range. What is laid out for
+        // this width is measured (which is quick); the rest counts as high as
+        // it last was, or as a guess, until it is laid out below.
+        let laid = (width, p.scale, reasoning_view);
+        let measure = |index: usize, entry: &mut Entry| {
+            let ends = (anchors[index].is_some(), ends[index].is_some());
             let live = live_entry == Some(entry.id);
-            let height = entry_height(
-                entry,
-                edit_height(entry.id),
-                (anchors[index].is_some(), ends[index].is_some()),
-                p,
-                width,
-                live,
-                (story, partner, &user),
-                shown,
-            );
-            if height > 0.0 {
-                content_h += height + MESSAGE_GAP;
-            }
-        }
-        // Each reply's caption, and what its Copy copies: all its steps.
-        let captions: Vec<Option<(Option<String>, String)>> = ends
+            entry_height(entry, edit_height(entry.id), ends, p, width, live, (story, partner, &user), shown)
+        };
+        let entries = &mut conversation.entries;
+        let mut stale: Vec<bool> = entries
             .iter()
-            .enumerate()
-            .map(|(index, start)| {
-                let steps = &conversation.entries[(*start)?..=index];
-                let usage = steps.iter().fold(Usage::default(), |sum, e| sum + e.message.usage);
-                let spent = steps.iter().map(|e| e.message.cost).sum();
-                let model = steps.iter().rev().find_map(|e| e.message.model.as_deref());
-                let caption = model.map(|model| usage_caption(model_name(models, model), usage, spent));
-                let shown: Vec<&str> = steps.iter().map(|e| e.display.trim()).filter(|d| !d.is_empty()).collect();
-                Some((caption, shown.join("\n\n")))
-            })
+            .map(|e| e.laid != Some(laid) && live_entry != Some(e.id) && edit_height(e.id).is_none())
             .collect();
+        let mut heights: Vec<f32> = entries
+            .iter_mut()
+            .enumerate()
+            .map(|(index, entry)| if stale[index] { entry.guess_height(width) } else { measure(index, entry) })
+            .collect();
+        let room = |height: f32| if height > 0.0 { height + MESSAGE_GAP } else { 0.0 };
+        let above = 24.0 + intro_h;
+        let total = |heights: &[f32]| above + footer_h + heights.iter().map(|h| room(*h)).sum::<f32>();
+        // First what is in view, and a screen either way, until nothing there
+        // is guessed; then the others, latest first, as far as time allows.
+        // What stands above the view and turns out higher or lower moves the
+        // scroll along, so nothing in view does.
+        let started_layout = Instant::now();
+        let mut in_view_done = false;
+        while stale.contains(&true) && (!in_view_done || started_layout.elapsed() < AHEAD) {
+            let at = self.scroll.min((total(&heights) - view.h).max(0.0));
+            let (mut shift, mut found, mut bottom) = (0.0, false, total(&heights) - footer_h);
+            for index in (0..entries.len()).rev() {
+                let was = room(heights[index]);
+                let top = bottom - was;
+                let near = bottom >= at - view.h && top <= at + 2.0 * view.h;
+                let due = if in_view_done { started_layout.elapsed() < AHEAD } else { near };
+                if stale[index] && due {
+                    heights[index] = measure(index, &mut entries[index]);
+                    (stale[index], found) = (false, true);
+                    if bottom <= at {
+                        shift += room(heights[index]) - was;
+                    }
+                }
+                bottom = top;
+            }
+            if !in_view_done && found && self.stick_to_bottom {
+                self.scroll = f32::MAX;
+            }
+            if self.scroll < f32::MAX {
+                self.scroll += shift;
+                self.scroll_target += shift;
+                self.bar_drag = self.bar_drag.map(|start| start + shift);
+            }
+            in_view_done |= !found;
+        }
+        ui.animating |= stale.contains(&true);
+        let content_h = total(&heights);
         let max_scroll = (content_h - view.h).max(0.0);
+        if self.scroll >= f32::MAX {
+            self.scroll = max_scroll;
+        }
 
         // The wheel over the messages, or Page Up and Down wherever the pointer is.
         let moved = if ui.hovered(view) { ui.scroll } else { 0.0 } + ui.paged(view);
@@ -496,6 +542,43 @@ impl Chat {
             edit_partner = draw_intro(p, ui, (x, y, width), intro, in_view);
         }
         y += intro_h;
+        // Of the many messages of a long story, only those in view are read.
+        let mut bottom = y;
+        let visible: Vec<bool> = heights
+            .iter()
+            .map(|height| {
+                let top = bottom;
+                bottom += room(*height);
+                *height > 0.0 && top + height >= view.y && top <= view.bottom()
+            })
+            .collect();
+        for (index, start) in ends.iter().enumerate().filter(|(index, _)| visible[*index]) {
+            // Steps further up may not have been laid out yet.
+            for entry in &mut conversation.entries[start.unwrap_or(index)..index] {
+                entry.refresh_display(false, (story, partner, &user));
+            }
+        }
+        // Each visible reply's caption, and what its Copy copies: all its steps.
+        let captions: Vec<Option<(Option<String>, String)>> = ends
+            .iter()
+            .enumerate()
+            .map(|(index, start)| {
+                let steps = &conversation.entries[(*start).filter(|_| visible[index])?..=index];
+                let usage = steps.iter().fold(Usage::default(), |sum, e| sum + e.message.usage);
+                let spent = steps.iter().map(|e| e.message.cost).sum();
+                let model = steps.iter().rev().find_map(|e| e.message.model.as_deref());
+                let caption = model.map(|model| usage_caption(model_name(models, model), usage, spent));
+                let shown: Vec<&str> = steps.iter().map(|e| e.display.trim()).filter(|d| !d.is_empty()).collect();
+                Some((caption, shown.join("\n\n")))
+            })
+            .collect();
+        let editable: Vec<bool> = anchors
+            .iter()
+            .zip(&visible)
+            .map(|(turn, seen)| {
+                turn.as_ref().is_some_and(|turn| *seen && turns::has_editable(&conversation.entries, turn))
+            })
+            .collect();
         let mut targets = Vec::new();
         let mut effects = Effects::default();
         let entry_count = conversation.entries.len();
@@ -507,16 +590,7 @@ impl Chat {
             let live = live_entry == Some(entry.id);
             let editing = edit_height(entry.id);
             let anchor = anchors[index].clone();
-            let height = entry_height(
-                entry,
-                editing,
-                (anchor.is_some(), ends[index].is_some()),
-                p,
-                width,
-                live,
-                (story, partner, &user),
-                shown,
-            );
+            let height = heights[index];
             if height <= 0.0 {
                 continue;
             }
@@ -525,7 +599,7 @@ impl Chat {
             if entry.message.role == Role::User || index == 0 {
                 turn_top = area.y;
             }
-            if area.bottom() < view.y || area.y > view.bottom() {
+            if !visible[index] {
                 continue;
             }
             // A turn's actions, while it is hovered and nothing is on its
@@ -834,8 +908,7 @@ impl Chat {
             // A slow pulse: the run is waiting, not stuck.
             let pulse = (ui.time * 2.6).sin() * 0.5 + 0.5;
             p.rect(Rect::new(x, y + 12.0, 6.0, 6.0), fade(t.accent, 0.4 + 0.6 * pulse), 3.0);
-            let mut text = p.layout(status, theme::SMALL, None);
-            text.truncate(p.fonts, width - 16.0);
+            let text = p.line(status, theme::SMALL, width - 16.0);
             p.text(&text, x + 16.0, y + 15.0 - text.height() * 0.5, t.text_muted);
             ui.animating = true;
         } else if resumable {
@@ -843,8 +916,7 @@ impl Chat {
             if button(p, ui, Rect::new(x, y, 96.0, 30.0), "Continue", ButtonStyle::Primary, enabled) {
                 effects.resume = true;
             }
-            let mut hint = p.layout("The reply stopped before it finished.", theme::SMALL, None);
-            hint.truncate(p.fonts, width - 110.0);
+            let hint = p.line("The reply stopped before it finished.", theme::SMALL, width - 110.0);
             p.text(&hint, x + 110.0, y + (30.0 - hint.height()) * 0.5, t.text_faint);
         }
         p.set_clip(clip);
@@ -1090,8 +1162,7 @@ fn speaker(
     let gap = if novel { 2.0 } else { 3.0 };
     let ring = Rect::new(face.x - gap, face.y - gap, face.w + 2.0 * gap, face.h + 2.0 * gap);
     p.bordered(ring, [0.0; 4], ring.w * 0.5, 1.5 + glow * 0.5, fade(ink, 0.45 + 0.55 * glow));
-    let mut label = p.layout(shown, theme::LABEL, None);
-    label.truncate(p.fonts, width - 2.0 * inset(layout));
+    let label = p.line(shown, theme::LABEL, width - 2.0 * inset(layout));
     let left = if right {
         x + width - inset(layout) - 2.0 - label.width()
     } else {
@@ -1154,11 +1225,14 @@ fn entry_height(
     if let Some(height) = edit_h {
         return height;
     }
-    let height = entry.measure(p, width, (live, caption), voice, shown);
+    let mut height = entry.measure(p, width, (live, caption), voice, shown);
     if !caption && entry.silent(live, shown.0) {
-        return 0.0;
+        height = 0.0;
+    } else if anchor && entry.boxed() {
+        height += META_H;
     }
-    if anchor && entry.boxed() { height + META_H } else { height }
+    (entry.laid, entry.height) = (Some((width, p.scale, shown.0)), Some(height));
+    height
 }
 
 /// A row that opens and closes a block, like "Thought for 12s".
