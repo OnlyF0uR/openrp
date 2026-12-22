@@ -12,6 +12,8 @@
 //! retries, compaction and the system prompt live in `stream.rs`; writing
 //! the user's next message for them (impersonation) in `impersonate.rs`.
 
+#[cfg(test)]
+mod bench;
 mod cast;
 mod composer;
 mod context;
@@ -51,8 +53,8 @@ use crate::app::Action;
 use crate::doc::Doc;
 use crate::editor::Editor;
 use crate::library::{Event as LibraryEvent, Kind, LibraryView, Record, Story, summary};
-use crate::look::{Atmosphere, Look, Weather};
-use crate::paint::{Painter, Rect, fade, hexa, mix};
+use crate::look::{Backdrop, Look};
+use crate::paint::{Painter, Rect, fade, mix};
 use crate::settings::{Provider, Purge, SettingsView, Totals};
 use crate::spotlight::{Outcome, Pick, Spotlight};
 use crate::text::TextLayout;
@@ -306,6 +308,10 @@ struct Entry {
     reasoning_len: usize,
     /// Tool calls the model is writing right now (never saved).
     streaming_calls: Vec<StreamingCall>,
+    /// The column's width, the scale and the view of reasoning it was last
+    /// laid out for, and the height it had then.
+    laid: Option<(f32, f32, ReasoningView)>,
+    height: Option<f32>,
 }
 
 /// A tool call still being written, shown as it streams in.
@@ -341,6 +347,8 @@ impl Entry {
             reasoning_doc: None,
             reasoning_len: 0,
             streaming_calls: Vec::new(),
+            laid: None,
+            height: None,
         }
     }
 
@@ -800,11 +808,6 @@ pub struct Chat {
     /// The library character Play was pressed for, to cast in the world
     /// picked from [`Menu::PlayIn`].
     play_character: String,
-    /// The weather a chat's latest words tell of, with the message (and its
-    /// length) they were read at.
-    told_weather: std::cell::RefCell<((u64, usize), Option<Weather>)>,
-    /// The starter picked on Home, by name, while its portraits are painted.
-    starting: Option<&'static str>,
     /// The AI writing the user's next message into the composer.
     impersonation: Option<impersonate::Impersonation>,
     /// What the user could do next, as the AI last suggested it.
@@ -878,8 +881,6 @@ impl Chat {
             menu_follow: false,
             menu_seen: None,
             play_character: String::new(),
-            told_weather: std::cell::RefCell::default(),
-            starting: None,
             impersonation: None,
             ideas: None,
             context: None,
@@ -1034,8 +1035,10 @@ impl Chat {
         self.page = Page::Chat;
         self.menu = None;
         self.selection = None;
-        self.scroll = 0.0;
-        self.scroll_target = 0.0;
+        // At its latest message at once, wherever that is: scrolling there
+        // would fly past the whole story.
+        self.scroll = f32::MAX;
+        self.scroll_target = f32::MAX;
         self.stick_to_bottom = true;
     }
 
@@ -1388,7 +1391,7 @@ impl Chat {
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
         for entry in self.conversations.iter_mut().flat_map(|c| c.entries.iter_mut()) {
-            entry.doc = None;
+            (entry.doc, entry.laid) = (None, None);
             entry.part_docs.clear();
         }
         self.selection = None;
@@ -1932,7 +1935,7 @@ impl Chat {
         p.shadow(lifted, fade(p.theme.shadow, 0.35), theme::CANVAS_RADIUS, 18.0);
         p.bordered(main, p.theme.bg, theme::CANVAS_RADIUS, 1.0, p.theme.border);
         if self.page == Page::Chat {
-            self.draw_atmosphere(p, main);
+            self.draw_backdrop(p, ui, main);
         }
 
         // Overlays are drawn last, on top. Spotlight and the settings block
@@ -2107,56 +2110,29 @@ impl Chat {
         self.menu_anchor = anchor;
     }
 
-    /// Draws what lies behind the open conversation, on the canvas `main`:
-    /// the picture of its world across the top (or a landscape in a chat
-    /// partner's colour), sinking into the page, and the weather of its scene.
-    fn draw_atmosphere(&self, p: &mut Painter, main: Rect) {
-        // Thumbnail of the picture, and its proportions.
-        const PICTURE: (u32, u32) = (1024, 432);
-        let Some(conversation) = self.open_conversation().filter(|c| c.roleplay()) else { return };
-        if self.look.atmosphere == Atmosphere::Off || conversation.needs_player() {
+    /// Whether the open conversation is still being read from disk.
+    #[must_use]
+    pub fn opening(&self) -> bool {
+        self.page == Page::Chat && self.open_conversation().is_some_and(|c| c.load == Load::Loading)
+    }
+
+    /// Draws the picture of the open story's world behind it, across the top
+    /// of the canvas `main` and sinking into the page: only one the user
+    /// gave it, and nothing where there is none.
+    fn draw_backdrop(&self, p: &mut Painter, ui: &mut Ui, main: Rect) {
+        if self.look.backdrop == Backdrop::Plain {
             return;
         }
-        let t = p.theme;
+        let told = |c: &&Conversation| c.is_story() && !c.needs_player() && !c.entries.is_empty();
+        let world = self.open_conversation().filter(told).and_then(|c| c.world.as_deref());
+        let picture = world.and_then(|w| self.library.get(Kind::World, w)).and_then(|w| self.library.picture(w));
+        let Some(path) = picture else { return };
         // Inside the canvas's outline, its top corners rounded like the canvas.
-        let radius = theme::CANVAS_RADIUS - 1.0;
-        let page = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, main.h - 2.0);
-        let tall = page.w * PICTURE.1 as f32 / PICTURE.0 as f32;
-        let saved = p.push_clip(page);
-        let world = conversation.world.as_deref().and_then(|w| self.library.get(Kind::World, w));
-        let picture = match (conversation.face(), world) {
-            (Some(partner), _) => Some(self.library.chat_picture(&partner, &t)),
-            (None, Some(world)) if !conversation.entries.is_empty() => Some(self.library.world_picture(world)),
-            _ => None,
-        };
-        if let Some(path) = picture {
-            let sky = Rect::new(page.x, page.y, page.w, tall);
-            // Short of its rounded lower corners, where it has faded anyway.
-            let inner = p.push_clip(Rect::new(sky.x, sky.y, sky.w, sky.h - radius));
-            let (seen, veil) = if t.is_light() { (0.4, 0.24) } else { (0.66, 0.12) };
-            p.stretched(&path, sky, radius, seen, PICTURE);
-            // Darker (or paler) behind the header's text, gone by the foot.
-            p.gradient(Rect::new(sky.x, sky.y, sky.w, 96.0), fade(t.bg, 0.5), fade(t.bg, 0.0), radius);
-            p.gradient(sky, fade(t.bg, veil), t.bg, radius);
-            p.set_clip(inner);
-        }
-        let weather = Weather::of(&conversation.scene).or_else(|| {
-            // A chat has no scene of its own: its latest words set it. They
-            // are read once, not once per frame.
-            let last = conversation.entries.last().filter(|_| conversation.is_chat())?;
-            let key = (last.id, last.message.content.len());
-            let mut told = self.told_weather.borrow_mut();
-            if told.0 != key {
-                let latest = conversation.entries.iter().rev().filter(|e| e.message.is_reply()).take(3);
-                *told = (key, latest.into_iter().find_map(|e| Weather::of(&e.message.content)));
-            }
-            told.1
-        });
-        if let Some(weather) = weather {
-            let living = self.look.atmosphere == Atmosphere::Living;
-            let color = weather_color(&t, weather);
-            p.weather(page, radius, (weather, living), color, (Self::column(main), 0.42));
-        }
+        let (w, h) = crate::paint::BACKDROP;
+        let sky = Rect::new(main.x + 1.0, main.y + 1.0, main.w - 2.0, (main.w - 2.0) * h as f32 / w as f32);
+        let saved = p.push_clip(Rect::new(sky.x, sky.y, sky.w, sky.h.min(main.h - 2.0)));
+        let seen = ui.appear(crate::ui::id(("backdrop", &path)));
+        p.backdrop(&path, sky, theme::CANVAS_RADIUS - 1.0, seen, Self::column(main));
         p.set_clip(saved);
     }
 
@@ -2224,8 +2200,7 @@ impl Chat {
         let mut x = bar.x + 20.0;
         // Draws `text` at `x`, cut to `max`; returns where it ends.
         let crumb = |p: &mut Painter, text: &str, x: f32, max: f32, color| {
-            let mut layout = p.layout(text, theme::LABEL, None);
-            layout.truncate(p.fonts, max.max(20.0));
+            let layout = p.line(text, theme::LABEL, max.max(20.0));
             p.text(&layout, x, bar.y + (bar.h - layout.height()) * 0.5, color);
             x + layout.width()
         };
@@ -2257,8 +2232,7 @@ impl Chat {
             // A chat is named by its first message; before it, it is new.
             let untitled = if self.current().is_chat() { "New chat" } else { "Untitled" };
             let shown = if title.is_empty() { untitled } else { title };
-            let mut layout = p.layout(shown, theme::LABEL, None);
-            layout.truncate(p.fonts, (right - x).max(20.0));
+            let layout = p.line(shown, theme::LABEL, (right - x).max(20.0));
             let rect = Rect::new(x - 8.0, mid - 15.0, layout.width() + 16.0, 30.0);
             let hovered = ui.hovered(rect);
             let hover = ui.anim(id("story-title"), hovered);
@@ -2327,20 +2301,6 @@ impl Chat {
         let width = theme::COLUMN_WIDTH.min(main.w - 64.0);
         (main.x + ((main.w - width) * 0.5).round(), width)
     }
-}
-
-/// The colour of `weather` on the page of palette `t`.
-fn weather_color(t: &theme::Palette, weather: Weather) -> [f32; 4] {
-    let (dark, light) = match weather {
-        Weather::Rain | Weather::Storm => (hexa(0xB9D3F0, 0.34), hexa(0x42546B, 0.3)),
-        Weather::Snow => (hexa(0xEAF2FF, 0.6), hexa(0x7D93B2, 0.42)),
-        Weather::Fog => (hexa(0xC7D2DD, 0.17), hexa(0x6B7785, 0.16)),
-        Weather::Embers => (hexa(0xFFA04D, 0.8), hexa(0xD2601A, 0.6)),
-        Weather::Petals => (hexa(0xF5B3C8, 0.55), hexa(0xD9809C, 0.5)),
-        Weather::Stars => (hexa(0xF3EFFF, 0.75), hexa(0x5B5F8A, 0.35)),
-        Weather::Motes => (hexa(0xFFD98A, 0.55), hexa(0xC08A2B, 0.45)),
-    };
-    if t.is_light() { light } else { dark }
 }
 
 /// The canvas the page floats on in `area` (the window right of the

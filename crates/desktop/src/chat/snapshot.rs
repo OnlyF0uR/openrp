@@ -41,176 +41,19 @@ fn snapshots() {
     let (schemes, scenes) = (only("OPENRP_SCHEMES"), only("OPENRP_SCENES"));
     let wanted = |list: &Result<Vec<String>, _>, name: &str| list.as_ref().is_ok_and(|l| l.iter().any(|n| n == name));
     let scale = std::env::var("OPENRP_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
-    for (name, color, head) in PEOPLE {
-        // Runs side by side share the folder.
-        let path = dir.join(format!("{name}.png"));
-        if !path.exists() {
-            let painted = crate::scenery::person(name, "a harbour city", color, head);
-            write_png(&path, (480, 640), &crate::scenery::paint(&painted, 480, 640).expect("a painted path"));
+    // Runs side by side share the folder.
+    let missing = |name: &str| Some(dir.join(format!("{name}.png"))).filter(|path| !path.exists());
+    for (name, color) in PEOPLE {
+        if let Some(path) = missing(name) {
+            write_png(&path, (480, 640), &person(color));
         }
+    }
+    if let Some(path) = missing("harbour") {
+        write_png(&path, (1280, 720), &harbour());
     }
     let fonts = Fonts::load();
     for scheme in Scheme::ALL.into_iter().filter(|s| schemes.is_err() || wanted(&schemes, s.key())) {
-        let mut settings = story(&dir);
-        settings.settings_open = true;
-        let mut about = story(&dir);
-        about.settings_open = true;
-        about.settings.show_about();
-        // The sidebar with stories pinned above the rest, beside the
-        // Stories page asking to confirm deleting the rest.
-        let mut stories = story(&dir);
-        stories.current().pinned = true;
-        for (i, (title, pinned)) in
-            [("Lanterns at low tide", true), ("The duel at Ashe's stall", false), ("Smugglers' bells", false)]
-                .into_iter()
-                .enumerate()
-        {
-            let summary = openrp_core::SessionSummary {
-                id: format!("extra{i}"),
-                title: title.into(),
-                updated: 1,
-                pinned,
-                world: Some("w".into()),
-                ..openrp_core::SessionSummary::default()
-            };
-            let id = stories.next_id();
-            stories.conversations.push(super::Conversation::from_summary(id, summary));
-        }
-        stories.settings_open = true;
-        stories.settings.show_stories(true);
-        let mut worlds = story(&dir);
-        worlds.page = Page::Library(Kind::World);
-        // The thinking menu, open from its button in the Direction form.
-        let mut menu = story(&dir);
-        menu.edit_direction();
-        menu.menu = Some(Menu::Reasoning);
-        menu.menu_anchor = Rect::new(808.0, 290.0, 168.0, 32.0);
-        // A story's menu, open under its row in the sidebar.
-        let mut session = story(&dir);
-        session.menu = Some(Menu::Session(session.current));
-        session.menu_anchor = Rect::new(8.0, 216.0, 244.0, 46.0);
-        let mut picker = story(&dir);
-        picker.menu = Some(Menu::CastLibrary);
-        let mut spotlight = story(&dir);
-        spotlight.open_spotlight();
-        let mut dialog = story(&dir);
-        dialog.edit_scene();
-        // The memories, searched.
-        let mut recall = story(&dir);
-        recall.current().memories = vec![
-            "Mira owes the harbourmaster for the lantern oil.".into(),
-            "Wren carries a letter sealed with a heron.".into(),
-            "Tobin lost a duel to the heron's courier, years ago.".into(),
-            "The market closes when the bells ring twice.".into(),
-            "Oren suspects Mira of smuggling.".into(),
-        ];
-        recall.edit_memories();
-        if let Some(form) = recall.character_form() {
-            form.insert("heron");
-        }
-        let mut direction = story(&dir);
-        direction.edit_direction();
-        // A chat's direction leads to who the user is.
-        let mut steer = chat(&dir);
-        steer.edit_direction();
-        let mut rename = story(&dir);
-        let mut editor = crate::editor::Editor::default();
-        editor.insert("The heron letter");
-        rename.title_edit = Some((rename.current, editor));
-        let mut ooc = story(&dir);
-        if let Some(said) = ooc.current().entries.iter_mut().rev().find(|e| e.message.role == Role::User) {
-            said.message.content =
-                "\"I'm staying.\" (She shouldn't trust me yet.) \"I have a letter for you, Mira.\"\n/ooc Keep it tense."
-                    .into();
-        }
-        ooc.composer.insert("I slide the letter (the heron side up) across the table.");
-        ooc.composer.set_mark(Some(ooc.composer.cursor()));
-        ooc.composer.insert(" Have Mira notice the broken seal, but say nothing yet.");
-        let mut form = story(&dir);
-        form.page = Page::Library(Kind::World);
-        form.library.open_form(Kind::World, "w");
-        let mut characters = home(&dir);
-        characters.show(Page::Library(Kind::Character));
-        let mut hello = home(&dir);
-        hello.chat_with("tobin", true, &mut Vec::new());
-        let mut nudge = story(&dir);
-        nudge.menu = Some(Menu::Steer);
-        let mut ideas = tale(&dir, 0, "The lamp room of the lighthouse; mist against the glass, a bell below.");
-        ideas.ideas = Some(super::steer::Ideas {
-            conversation: ideas.current,
-            after: ideas.current().entries.last().map(|e| e.id),
-            lines: vec![
-                "*I take the boathook from the wall.* \"Then we go down together.\"".into(),
-                "\"Three times. It rang three times, Wren. Whose name was it?\"".into(),
-                "*I say nothing, and turn the lamp towards the water.*".into(),
-            ],
-        });
-        let mut context = story(&dir);
-        context.menu = Some(Menu::Context);
-        let mut novel = tale(&dir, 0, "The lamp room of the lighthouse; fog against the glass, a bell below.");
-        novel.set_look(crate::look::Look { layout: crate::look::Layout::Novel, ..crate::look::Look::default() });
-        // A starter picked on Home, just begun.
-        let mut greeting = empty(&dir);
-        let mut persona = Persona { id: "p".into(), name: "Robin".into(), favorite: true, ..Persona::default() };
-        persona.description = "A courier who asks too many questions.".into();
-        persona.portrait = "robin.png".into();
-        greeting.library_loaded(Vec::new(), Vec::new(), vec![persona], Portraits::at(dir.clone()));
-        let juno = starters::offered().nth(2).expect("a third starter");
-        greeting.starting = Some(juno.name);
-        greeting.starter_made(starters::make(starters::Pick::Person(juno), keep(&dir)).0, &mut Vec::new());
-        // Six in one scene, each with something on their mind.
-        let mut crowd = story(&dir);
-        for (i, (name, mind)) in [
-            ("Mira Vale", "The heron is her father's seal, and he has been dead nine years."),
-            ("Tobin Ashe", "Knows that seal. Hopes nobody asks him how, least of all Mira."),
-            ("Oren", "Counting the exits, and who has already used them."),
-            ("Sefa Lind", "Wants the letter more than she wants to be forgiven for taking it."),
-            ("Robin", "Sure they were followed here, and afraid to say so."),
-            ("Pell", ""),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let cast = &mut crowd.current().cast;
-            if i >= cast.len() {
-                let description = "A stranger at the market, dripping on the good rug.".into();
-                cast.push(CastMember { id: name.into(), name: name.into(), description, ..CastMember::default() });
-            }
-            (cast[i].present, cast[i].mind) = (true, mind.into());
-        }
-        let screens = vec![
-            ("empty", empty(&dir)),
-            ("home", home(&dir)),
-            ("characters", characters),
-            ("chat", chat(&dir)),
-            ("hello", hello),
-            ("story", story(&dir)),
-            ("settings", settings),
-            ("about", about),
-            ("stories", stories),
-            ("worlds", worlds),
-            ("menu", menu),
-            ("session", session),
-            ("picker", picker),
-            ("spotlight", spotlight),
-            ("dialog", dialog),
-            ("memories", recall),
-            ("direction", direction),
-            ("steer", steer),
-            ("form", form),
-            ("rename", rename),
-            ("ooc", ooc),
-            ("nudge", nudge),
-            ("ideas", ideas),
-            ("context", context),
-            ("novel", novel),
-            ("noir", tale(&dir, 1, "Oskar's office over the noodle bar, four in the morning; rain on the window.")),
-            ("space", tale(&dir, 2, "The listening lab at the end of deck four, lights down, every screen awake.")),
-            ("snow", tale(&dir, 3, "The throne room at dusk; snow blowing in through the broken window.")),
-            ("greeting", greeting),
-            ("crowd", crowd),
-        ];
-        for (name, mut chat) in screens {
+        for (name, mut chat) in screens(&dir) {
             if scenes.is_ok() && !wanted(&scenes, name) {
                 continue;
             }
@@ -238,6 +81,211 @@ fn snapshots() {
     }
 }
 
+/// Every screen worth a look, by name: pages, menus, dialogs and stories,
+/// with the pictures in `dir`.
+fn screens(dir: &Path) -> Vec<(&'static str, Chat)> {
+    let mut settings = story(dir);
+    settings.settings_open = true;
+    let mut about = story(dir);
+    about.settings_open = true;
+    about.settings.show_about();
+    // The sidebar with stories pinned above the rest, beside the
+    // Stories page asking to confirm deleting the rest.
+    let mut stories = story(dir);
+    stories.current().pinned = true;
+    for (i, (title, pinned)) in
+        [("Lanterns at low tide", true), ("The duel at Ashe's stall", false), ("Smugglers' bells", false)]
+            .into_iter()
+            .enumerate()
+    {
+        let summary = openrp_core::SessionSummary {
+            id: format!("extra{i}"),
+            title: title.into(),
+            updated: 1,
+            pinned,
+            world: Some("w".into()),
+            ..openrp_core::SessionSummary::default()
+        };
+        let id = stories.next_id();
+        stories.conversations.push(super::Conversation::from_summary(id, summary));
+    }
+    stories.settings_open = true;
+    stories.settings.show_stories(true);
+    let mut worlds = home(dir);
+    worlds.page = Page::Library(Kind::World);
+    // The thinking menu, open from its button in the Direction form.
+    let mut menu = story(dir);
+    menu.edit_direction();
+    menu.menu = Some(Menu::Reasoning);
+    menu.menu_anchor = Rect::new(808.0, 290.0, 168.0, 32.0);
+    // A story's menu, open under its row in the sidebar.
+    let mut session = story(dir);
+    session.menu = Some(Menu::Session(session.current));
+    session.menu_anchor = Rect::new(8.0, 216.0, 244.0, 46.0);
+    let mut picker = story(dir);
+    picker.menu = Some(Menu::CastLibrary);
+    let mut spotlight = story(dir);
+    spotlight.open_spotlight();
+    let mut dialog = story(dir);
+    dialog.edit_scene();
+    // The memories, searched.
+    let mut recall = story(dir);
+    recall.current().memories = vec![
+        "Mira owes the harbourmaster for the lantern oil.".into(),
+        "Wren carries a letter sealed with a heron.".into(),
+        "Tobin lost a duel to the heron's courier, years ago.".into(),
+        "The market closes when the bells ring twice.".into(),
+        "Oren suspects Mira of smuggling.".into(),
+    ];
+    recall.edit_memories();
+    if let Some(form) = recall.character_form() {
+        form.insert("heron");
+    }
+    let mut direction = story(dir);
+    direction.edit_direction();
+    // A chat's direction leads to who the user is.
+    let mut steer = chat(dir);
+    steer.edit_direction();
+    let mut rename = story(dir);
+    let mut editor = crate::editor::Editor::default();
+    editor.insert("The heron letter");
+    rename.title_edit = Some((rename.current, editor));
+    let mut ooc = story(dir);
+    if let Some(said) = ooc.current().entries.iter_mut().rev().find(|e| e.message.role == Role::User) {
+        said.message.content =
+            "\"I'm staying.\" (She shouldn't trust me yet.) \"I have a letter for you, Mira.\"\n/ooc Keep it tense."
+                .into();
+    }
+    ooc.composer.insert("I slide the letter (the heron side up) across the table.");
+    ooc.composer.set_mark(Some(ooc.composer.cursor()));
+    ooc.composer.insert(" Have Mira notice the broken seal, but say nothing yet.");
+    let mut form = story(dir);
+    form.page = Page::Library(Kind::World);
+    form.library.open_form(Kind::World, "w");
+    let mut characters = home(dir);
+    characters.show(Page::Library(Kind::Character));
+    let mut hello = home(dir);
+    hello.chat_with("tobin", true, &mut Vec::new());
+    let mut nudge = story(dir);
+    nudge.menu = Some(Menu::Steer);
+    let mut ideas = tale(dir, 0, "The lamp room of the lighthouse; mist against the glass, a bell below.");
+    ideas.ideas = Some(super::steer::Ideas {
+        conversation: ideas.current,
+        after: ideas.current().entries.last().map(|e| e.id),
+        lines: vec![
+            "*I take the boathook from the wall.* \"Then we go down together.\"".into(),
+            "\"Three times. It rang three times, Wren. Whose name was it?\"".into(),
+            "*I say nothing, and turn the lamp towards the water.*".into(),
+        ],
+    });
+    let mut context = story(dir);
+    context.menu = Some(Menu::Context);
+    let mut novel = tale(dir, 0, "The lamp room of the lighthouse; fog against the glass, a bell below.");
+    novel.set_look(crate::look::Look { layout: crate::look::Layout::Novel, ..crate::look::Look::default() });
+    // The same story in a world without a picture: a plain page.
+    let mut plain = story(dir);
+    plain.library_loaded(
+        vec![World { portrait: String::new(), ..lanternfall() }],
+        Vec::new(),
+        Vec::new(),
+        Portraits::at(dir.to_path_buf()),
+    );
+    // A starter picked on Home, just begun.
+    let mut greeting = empty(dir);
+    let mut persona = Persona { id: "p".into(), name: "Robin".into(), favorite: true, ..Persona::default() };
+    persona.description = "A courier who asks too many questions.".into();
+    persona.portrait = "robin.png".into();
+    greeting.library_loaded(Vec::new(), Vec::new(), vec![persona], Portraits::at(dir.to_path_buf()));
+    let juno = starters::offered().nth(2).expect("a third starter");
+    greeting.begin_starter(starters::Pick::Person(juno), &mut Vec::new());
+    // Six in one scene, each with something on their mind.
+    let mut crowd = story(dir);
+    for (i, (name, mind)) in [
+        ("Mira Vale", "The heron is her father's seal, and he has been dead nine years."),
+        ("Tobin Ashe", "Knows that seal. Hopes nobody asks him how, least of all Mira."),
+        ("Oren", "Counting the exits, and who has already used them."),
+        ("Sefa Lind", "Wants the letter more than she wants to be forgiven for taking it."),
+        ("Robin", "Sure they were followed here, and afraid to say so."),
+        ("Pell", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cast = &mut crowd.current().cast;
+        if i >= cast.len() {
+            let description = "A stranger at the market, dripping on the good rug.".into();
+            cast.push(CastMember { id: name.into(), name: name.into(), description, ..CastMember::default() });
+        }
+        (cast[i].present, cast[i].mind) = (true, mind.into());
+    }
+    vec![
+        ("empty", empty(dir)),
+        ("home", home(dir)),
+        ("characters", characters),
+        ("chat", chat(dir)),
+        ("hello", hello),
+        ("story", story(dir)),
+        ("settings", settings),
+        ("about", about),
+        ("stories", stories),
+        ("worlds", worlds),
+        ("menu", menu),
+        ("session", session),
+        ("picker", picker),
+        ("spotlight", spotlight),
+        ("dialog", dialog),
+        ("memories", recall),
+        ("direction", direction),
+        ("steer", steer),
+        ("form", form),
+        ("rename", rename),
+        ("ooc", ooc),
+        ("nudge", nudge),
+        ("ideas", ideas),
+        ("context", context),
+        ("novel", novel),
+        ("plain", plain),
+        ("noir", tale(dir, 1, "Oskar's office over the noodle bar, four in the morning; rain on the window.")),
+        ("greeting", greeting),
+        ("crowd", crowd),
+    ]
+}
+
+/// A window can be any size: minimized on Windows it is 160 by 28, and a
+/// tiling window manager asks nobody. No screen may take the app down.
+#[test]
+fn every_screen_survives_any_window() {
+    let fonts = Fonts::load();
+    let (mut atlas, mut images) = (GlyphAtlas::default(), ImageAtlas::default());
+    let dir = std::env::temp_dir();
+    let mut all = screens(&dir);
+    for layout in [crate::look::Layout::Bubbles, crate::look::Layout::Novel] {
+        for (_, chat) in &mut all {
+            chat.set_look(crate::look::Look { layout, ..crate::look::Look::default() });
+        }
+        for (w, h) in [(0.0, 0.0), (145.0, 25.0), (260.0, 90.0), (380.0, 260.0), (640.0, 40.0), (760.0, 520.0)] {
+            for (_, chat) in &mut all {
+                let (mut ui, mut instances) = (Ui::default(), Vec::new());
+                chat.stick_to_bottom = true;
+                // From an ordinary window to this one while the page eases
+                // to its new place, as it does when one is minimized, then
+                // scrolled up from there.
+                let small = Rect::new(0.0, 0.0, w, h);
+                let frames = [(Rect::new(0.0, 0.0, 1309.0, 818.0), 0.0); 2].into_iter();
+                for (view, scroll) in frames.chain([(small, 0.0); 12]).chain([(small, -90.0); 4]) {
+                    ui.begin(1.0 / 60.0, 10.0);
+                    (ui.mouse, ui.scroll) = ((view.w * 0.5, view.h * 0.5), scroll);
+                    let palette = Scheme::Black.palette();
+                    let mut p = Painter::new(&fonts, (&mut atlas, &mut images), &mut instances, 1.1, view, palette);
+                    chat.draw(&mut p, &mut ui, view, Scheme::Black, &mut Vec::new());
+                    crate::titlebar::draw(&mut p, &mut ui, view, false);
+                    ui.end();
+                }
+            }
+        }
+    }
+}
+
 /// Draws a screen with `draw` at `scale` until its pictures have decoded
 /// and its animations settled, then renders the last frame: its pixels and
 /// physical size.
@@ -254,18 +302,19 @@ fn frame(
     let view = Rect::new(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32);
     let palette = scheme.palette();
     let mut instances = Vec::new();
+    let mut time = 10.0;
     for _ in 0..4 {
         // A long frame: every ease lands at once.
-        ui.begin(1.0, 10.0);
+        time += 1.0;
+        ui.begin(1.0, time);
+        images.now = time;
         let mut p = Painter::new(fonts, (&mut atlas, &mut images), &mut instances, scale, view, palette);
-        p.clock = 40.0;
         draw(&mut p, &mut ui, view);
         crate::titlebar::draw(&mut p, &mut ui, view, false);
         ui.end();
         // Pictures asked for decode here, as the app's workers would.
-        for key in images.take_wanted() {
-            let pixels = crate::image::thumbnail(&key);
-            images.insert(key, pixels);
+        for file in images.take_wanted() {
+            crate::image::thumbnails(file, |key, pixels| images.insert(key, pixels));
         }
     }
     let size = (SIZE.0 as f32 * scale).round() as u32;
@@ -292,7 +341,7 @@ pub(super) fn story(dir: &Path) -> Chat {
         message.usage = Usage::new(1_240, 312);
         message
     };
-    let face = |id: &str| PEOPLE.iter().find(|(name, ..)| name.starts_with(id)).map_or_default(|(n, c, _)| (*n, *c));
+    let face = |id: &str| PEOPLE.iter().find(|(name, _)| name.starts_with(id)).copied().unwrap_or_default();
     let member = |id: &str, name: &str, description: &str, present| CastMember {
         id: id.into(),
         portrait: format!("{}.png", face(id).0),
@@ -360,26 +409,78 @@ pub(super) fn story(dir: &Path) -> Chat {
         ],
     };
     let mut chat = Chat::new(Some("claude-opus-5-5".into()), Reasoning::Auto, vec![session.summary()]);
-    let world =
-        World { id: "w".into(), name: "Lanternfall".into(), description: LANTERNFALL.into(), ..World::default() };
-    chat.library_loaded(vec![world], Vec::new(), Vec::new(), Portraits::at(dir.to_path_buf()));
+    chat.library_loaded(vec![lanternfall()], Vec::new(), Vec::new(), Portraits::at(dir.to_path_buf()));
     let id = chat.conversations.iter().find(|c| c.session_id == "s").map(|c| c.id).expect("the story is listed");
     chat.open(id, &mut Vec::new());
     chat.session_loaded(id, Ok(session), &mut Vec::new());
     chat
 }
 
-/// Portraits painted for the snapshots: a file name, a colour and a head.
-const PEOPLE: [(&str, &str, &str); 6] = [
-    ("robin", "#9db7e8", "long"),
-    ("mira", "#e8a56a", "knot"),
-    ("tobin", "#6fc0ae", "hat"),
-    ("sefa", "#8f96f2", "hood"),
-    ("wren", "#d9bd6c", "long"),
-    ("oren", "#7fa9c9", "short"),
+/// Portraits made for the snapshots: a file name and a colour.
+const PEOPLE: [(&str, &str); 6] = [
+    ("robin", "#9db7e8"),
+    ("mira", "#e8a56a"),
+    ("tobin", "#6fc0ae"),
+    ("sefa", "#8f96f2"),
+    ("wren", "#d9bd6c"),
+    ("oren", "#7fa9c9"),
 ];
 
-/// What the snapshots' world is about: it says what picture it gets.
+/// A stand-in for a portrait, 480 by 640: a figure against `color`.
+fn person(color: &str) -> Vec<u8> {
+    let color = crate::theme::parse_hex(color).expect("a colour");
+    let pixel = |x: f32, y: f32| {
+        let head = (x - 0.5).hypot((y - 0.38) * 1.33) < 0.17;
+        let body = ((x - 0.5) / 0.36).hypot((y - 1.05) / 0.42) < 1.0;
+        let light = if head || body { 0.22 + 0.2 * x } else { 0.95 - 0.5 * y };
+        color.map(|c| c * light)
+    };
+    picture((480, 640), pixel)
+}
+
+/// A stand-in for a picture a user gives a world, 1280 by 720, and a hard
+/// one to read over: a low white sun, a bright sky, black hills and a
+/// glittering sea.
+fn harbour() -> Vec<u8> {
+    let pixel = |x: f32, y: f32| {
+        let hills = 0.52 + 0.09 * (x * 7.0).sin() * (x * 3.1 + 1.0).cos() + 0.02 * (x * 41.0).sin();
+        let sun = (x - 0.68).hypot((y - 0.34) * 0.5625);
+        if y > 0.62 {
+            let glitter = if (y * 90.0 + (x * 60.0).sin() * 1.5).sin() > 0.55 { 0.5 } else { 0.0 };
+            [0.08 + glitter, 0.16 + glitter * 0.8, 0.3 + glitter * 0.5]
+        } else if y > hills {
+            [0.05, 0.06, 0.1]
+        } else if sun < 0.05 {
+            [1.0, 0.98, 0.9]
+        } else {
+            let glow = (-sun * 4.0).exp();
+            [0.25 + 0.75 * glow + 0.3 * y, 0.35 + 0.45 * glow, 0.62 - 0.2 * y]
+        }
+    };
+    picture((1280, 720), pixel)
+}
+
+/// RGBA of a picture whose colour at (0–1 across, 0–1 down) is `pixel`'s.
+fn picture((w, h): (u32, u32), pixel: impl Fn(f32, f32) -> [f32; 3]) -> Vec<u8> {
+    let at = |i: u32| {
+        let rgb = pixel((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+        [rgb[0], rgb[1], rgb[2], 1.0].map(|part| (part.min(1.0) * 255.0) as u8)
+    };
+    (0..w * h).flat_map(at).collect()
+}
+
+/// The world most snapshots are played in, with a picture.
+fn lanternfall() -> World {
+    World {
+        id: "w".into(),
+        name: "Lanternfall".into(),
+        description: LANTERNFALL.into(),
+        portrait: "harbour.png".into(),
+        ..World::default()
+    }
+}
+
+/// What the snapshots' world is about.
 const LANTERNFALL: &str = "A harbour city of canals and paper lanterns, where every debt is folded into a flame and set \
     on the tide.";
 
@@ -413,7 +514,7 @@ pub(super) fn library(chat: &mut Chat, dir: &Path) {
         character("oren", "Oren", "The harbourmaster, who counts ships the way others count sins.", "", false),
     ];
     let worlds = vec![
-        World { id: "w".into(), name: "Lanternfall".into(), description: LANTERNFALL.into(), ..World::default() },
+        lanternfall(),
         World {
             id: "v".into(),
             name: "The Glass Steppe".into(),
@@ -451,24 +552,12 @@ fn empty(dir: &Path) -> Chat {
     chat
 }
 
-/// Saves a starter's portrait in `dir`.
-fn keep(dir: &Path) -> impl Fn(&[u8]) -> Result<String, String> {
-    let dir = dir.to_path_buf();
-    move |png| {
-        // The same picture under the same name, run after run.
-        let name = format!("starter-{:x}.png", png.len());
-        std::fs::write(dir.join(&name), png).map_err(|e| e.to_string())?;
-        Ok(name)
-    }
-}
-
 /// A story in starter world `index` with its own cast, a few lines in, at
 /// `scene`: the first member's greeting, then an exchange.
 fn tale(dir: &Path, index: usize, scene: &str) -> Chat {
     let mut chat = empty(dir);
     let place = &starters::PLACES[index];
-    chat.starting = Some(place.name);
-    chat.starter_made(starters::make(starters::Pick::Place(place), keep(dir)).0, &mut Vec::new());
+    chat.begin_starter(starters::Pick::Place(place), &mut Vec::new());
     let player = Player {
         name: "Robin".into(),
         description: "A courier who asks too many questions.".into(),

@@ -7,13 +7,14 @@
 //! `font.rs`. Emoji sequences collapse into single ligature glyphs, and lines
 //! may break between CJK characters, which have no spaces.
 
-use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
 use crate::atlas::{NO_SHELF, Shelves};
 pub use crate::font::{FontId, Fonts};
 use crate::font::{Layer, is_cjk, is_emoji_joiner, is_invisible, is_regional_indicator};
+use crate::hash::{Quick, QuickMap};
 use crate::raster::Bitmap;
 
 /// Side length of the two square atlas textures (glyphs in R8, images in
@@ -513,6 +514,81 @@ fn finish_line(glyphs: &[Glyph], start: usize, end: usize, byte_start: usize, by
     Line { start: start as u32, end: end as u32, byte_start: byte_start as u32, byte_end: byte_end as u32, width }
 }
 
+/// How a label too long for its place is cut short.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cut {
+    /// It is not.
+    Never,
+    /// One line, of at most this many logical pixels.
+    Width(f32),
+    /// At most this many lines of its wrapped width.
+    Lines(usize),
+}
+
+/// A label as asked for: its style, the width it wraps at, how it is cut
+/// and the scale it is drawn at.
+type Shape = (Style, Option<f32>, Cut, f32);
+
+/// The bytes of text [`Layouts`] keeps laid out before it lets go of what
+/// was not drawn since it last did: several screens of labels.
+const LAYOUTS_KEPT: usize = 48 << 10;
+
+/// Labels laid out lately. An interface draws the same few hundred from one
+/// frame to the next, and laying one out costs far more than drawing it.
+/// They are kept in two halves: when the fresh one is full it becomes the
+/// old one, and what was in the old one and never asked for again is gone.
+#[derive(Default)]
+pub struct Layouts {
+    fresh: QuickMap<u64, Label>,
+    old: QuickMap<u64, Label>,
+    /// Bytes of text in `fresh`, with a little for each label itself.
+    bytes: usize,
+}
+
+/// A label in [`Layouts`], with what it was laid out from.
+struct Label {
+    text: Box<str>,
+    shape: Shape,
+    layout: Rc<TextLayout>,
+}
+
+impl Layouts {
+    /// The layout of `text` in `shape`, made by `make` unless it was lately.
+    pub fn get(&mut self, text: &str, shape: Shape, make: impl FnOnce() -> TextLayout) -> Rc<TextLayout> {
+        let key = {
+            let (style, wrap, cut, scale) = shape;
+            let mut hasher = Quick::default();
+            hasher.write(text.as_bytes());
+            style.font.hash(&mut hasher);
+            for part in [style.size, style.line_height, wrap.unwrap_or(-1.0), scale] {
+                hasher.write_u32(part.to_bits());
+            }
+            match cut {
+                Cut::Never => {}
+                Cut::Width(width) => hasher.write_u32(width.to_bits()),
+                Cut::Lines(lines) => hasher.write_usize(lines),
+            }
+            hasher.finish()
+        };
+        let same = |label: &Label| *label.text == *text && label.shape == shape;
+        if let Some(label) = self.fresh.get(&key).filter(|label| same(label)) {
+            return Rc::clone(&label.layout);
+        }
+        let label = self.old.remove(&key).filter(same).unwrap_or_else(|| Label {
+            text: text.into(),
+            shape,
+            layout: Rc::new(make()),
+        });
+        let layout = Rc::clone(&label.layout);
+        self.bytes += text.len() + 32;
+        if self.bytes > LAYOUTS_KEPT {
+            (self.old, self.bytes) = (std::mem::take(&mut self.fresh), text.len() + 32);
+        }
+        self.fresh.insert(key, label);
+        layout
+    }
+}
+
 /// Where a rasterised glyph lives in the atlas, plus its bearing.
 #[derive(Clone, Copy, Debug)]
 pub struct AtlasEntry {
@@ -553,11 +629,11 @@ pub struct Upload {
 /// single frame needs more than the whole atlas is it wiped and the frame
 /// redrawn.
 pub struct GlyphAtlas {
-    entries: HashMap<(FontId, u16, u32), AtlasEntry>,
+    entries: QuickMap<(FontId, u16, u32), AtlasEntry>,
     /// Marks that are no font's glyphs (the logo), by their size.
-    marks: HashMap<u32, AtlasEntry>,
+    marks: QuickMap<u32, AtlasEntry>,
     /// Colour layers per glyph (`None`: not a colour glyph).
-    layers: HashMap<(FontId, u16), Option<Rc<[Layer]>>>,
+    layers: QuickMap<(FontId, u16), Option<Rc<[Layer]>>>,
     shelves: Shelves,
     /// Rasterised glyphs not yet copied to the GPU texture.
     pub uploads: Vec<Upload>,
@@ -566,9 +642,9 @@ pub struct GlyphAtlas {
 impl Default for GlyphAtlas {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
-            marks: HashMap::new(),
-            layers: HashMap::new(),
+            entries: QuickMap::default(),
+            marks: QuickMap::default(),
+            layers: QuickMap::default(),
             shelves: Shelves::new(ATLAS_SIZE),
             uploads: Vec::new(),
         }

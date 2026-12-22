@@ -15,14 +15,15 @@
 //! Those scripts render as isolated glyphs; `rustybuzz` is the upgrade path.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
 use ttf_parser::gsub::SubstitutionSubtable;
 use ttf_parser::{GlyphId, RgbaColor, Tag, colr};
 
+use crate::hash::QuickMap;
 use crate::raster::{self, Bitmap};
+use crate::text::Layouts;
 
 /// Identifies a face: the embedded ones by constant, system fallbacks after.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -61,7 +62,11 @@ pub struct Face {
     kern_lookups: Vec<u16>,
     /// GSUB lookups behind ligature-forming features.
     liga_lookups: Vec<u16>,
-    kern_cache: RefCell<HashMap<u32, i16>>,
+    kern_cache: RefCell<QuickMap<u32, i16>>,
+    /// The glyphs of ASCII, most of any text; zero for one it lacks.
+    ascii: [u16; 128],
+    /// Those of other characters met so far.
+    glyphs: RefCell<QuickMap<char, u16>>,
 }
 
 impl Face {
@@ -80,12 +85,18 @@ impl Face {
         };
         let kern_lookups = lookups(face.tables().gpos, &[b"kern"]);
         let liga_lookups = lookups(face.tables().gsub, &[b"ccmp", b"liga", b"rlig", b"clig"]);
-        Some(Self { inner: face, kern_lookups, liga_lookups, kern_cache: RefCell::default() })
+        let ascii = std::array::from_fn(|c| face.glyph_index(c as u8 as char).map_or(0, |g| g.0));
+        let (kern_cache, glyphs) = (RefCell::default(), RefCell::default());
+        Some(Self { inner: face, kern_lookups, liga_lookups, kern_cache, ascii, glyphs })
     }
 
     /// Glyph for `c`, if the face has one.
     pub fn glyph(&self, c: char) -> Option<u16> {
-        self.inner.glyph_index(c).map(|g| g.0).filter(|&g| g != 0)
+        let glyph = match self.ascii.get(c as usize) {
+            Some(glyph) => *glyph,
+            None => *self.glyphs.borrow_mut().entry(c).or_insert_with(|| self.inner.glyph_index(c).map_or(0, |g| g.0)),
+        };
+        (glyph != 0).then_some(glyph)
     }
 
     /// Font units per em.
@@ -358,7 +369,9 @@ pub struct Fonts {
     embedded: Box<[Face]>,
     fallbacks: Vec<Fallback>,
     /// Resolution results for characters the requested face lacks.
-    resolved: RefCell<HashMap<(FontId, char), (FontId, u16)>>,
+    resolved: RefCell<QuickMap<(FontId, char), (FontId, u16)>>,
+    /// Labels laid out lately.
+    pub(crate) layouts: RefCell<Layouts>,
 }
 
 impl Fonts {
@@ -382,7 +395,7 @@ impl Fonts {
         ]
         .into_boxed_slice();
         debug_assert_eq!(embedded.len(), FontId::EMBEDDED);
-        Self { embedded, fallbacks: system_fallbacks(), resolved: RefCell::default() }
+        Self { embedded, fallbacks: system_fallbacks(), resolved: RefCell::default(), layouts: RefCell::default() }
     }
 
     /// The face behind `id`. Ids only come from [`Fonts::resolve`], so a

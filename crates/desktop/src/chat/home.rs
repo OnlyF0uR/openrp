@@ -1,7 +1,7 @@
 //! Home: what a new conversation shows before it is anything. First the way
-//! back into the latest chat or story, a picture as wide as the page; then
-//! two ways into something new, one row under the other: chat one-on-one with a character (their portraits, the
-//! favourites and those chatted with lately first; a click opens the latest
+//! back into the latest chat or story, as wide as the page; then
+//! two ways into something new, one row under the other: chat one-on-one
+//! with a character (their portraits, the favourites and those chatted with lately first; a click opens the latest
 //! chat with them or starts one), or play a story in a world with a whole
 //! cast (its pictures; a click starts one). Each row ends in its library
 //! page, and an empty library offers to create (or import) the first.
@@ -13,7 +13,7 @@ use winit::window::CursorIcon;
 
 use super::{Chat, Conversation, Load, PRIMARY_KEY, Page};
 use crate::app::Action;
-use crate::library::{Kind, Record, portrait, shade};
+use crate::library::{Kind, Record, face, portrait, shade};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::starters::{self, Pick};
 use crate::text::{FontId, Style};
@@ -189,13 +189,7 @@ impl Chat {
                 self.show(Page::Library(kind));
                 self.library.new_form(kind);
             }
-            Some(Click::Begin(pick)) => {
-                // One at a time: another is being painted already.
-                if self.starting.is_none() {
-                    self.starting = Some(starter(pick).0);
-                    actions.push(Action::AddStarter(pick));
-                }
-            }
+            Some(Click::Begin(pick)) => self.begin_starter(pick, actions),
             Some(Click::Import) => {
                 self.show(Page::Library(Kind::Character));
                 actions.push(Action::ImportCards);
@@ -218,16 +212,19 @@ impl Chat {
         let world = latest.world.as_deref().and_then(|w| self.library.get(Kind::World, w));
         let mut faces = if latest.load == Load::Loaded { faces(&latest.cast) } else { latest.faces.clone() };
         if let Some(partner) = &partner {
-            // A portrait stretched this wide shows a chin: they stand
-            // before a landscape in their colour instead.
-            let picture = self.library.chat_picture(partner, &t);
-            portrait(p, Some(&picture), (&partner.name, &partner.color), card, radius);
             faces = vec![partner.clone()];
-        } else {
-            let picture = world.map(|w| self.library.world_picture(w));
-            portrait(p, picture.as_deref(), (world.map_or("?", |w| w.name.as_str()), ""), card, radius);
         }
-        shade(p, card, card.h * 0.86, radius);
+        // The picture its world was given; without one it is a plain card.
+        let picture = world.and_then(|w| self.library.picture(w));
+        let on_picture = picture.is_some();
+        let (ink, ground) = if let Some(path) = &picture {
+            portrait(p, Some(path), (world.map_or("", |w| w.name.as_str()), ""), card, radius);
+            shade(p, card, card.h * 0.86, radius);
+            (t.on_scrim, [t.scrim[0], t.scrim[1], t.scrim[2], 1.0])
+        } else {
+            p.rect(card, mix(t.surface, t.hover, hover * 0.6), radius);
+            (t.text, t.surface)
+        };
 
         // Who is there, at the right, overlapping like a hand of cards.
         let side = if partner.is_some() { 118.0 } else { 46.0 };
@@ -236,11 +233,12 @@ impl Chat {
         let text_right = fx - 24.0;
         for face in &faces {
             let at = Rect::new(fx, card.bottom() - 24.0 - side, side, side);
-            let ink = theme::character_color(&t, &face.name, &face.color);
-            p.rect(Rect::new(at.x - 3.0, at.y - 3.0, side + 6.0, side + 6.0), fade(t.scrim, 0.95), side * 0.5 + 3.0);
+            let color = theme::character_color(&t, &face.name, &face.color);
+            let around = if on_picture { fade(t.scrim, 0.95) } else { mix(t.surface, t.hover, hover * 0.6) };
+            p.rect(Rect::new(at.x - 3.0, at.y - 3.0, side + 6.0, side + 6.0), around, side * 0.5 + 3.0);
             let path = self.library.portrait_path(&face.portrait);
             portrait(p, path.as_deref(), (&face.name, &face.color), at, side * 0.5);
-            p.bordered(at, [0.0; 4], side * 0.5, 1.5, fade(ink, 0.9));
+            p.bordered(at, [0.0; 4], side * 0.5, 1.5, fade(color, 0.9));
             fx += step;
         }
 
@@ -259,31 +257,29 @@ impl Chat {
         let left = card.x + 26.0;
         let wrap = (text_right - left).max(120.0);
         let style = Style { font: FontId::SERIF_ITALIC, size: 14.5, line_height: 1.5 };
-        let mut words = p.layout(&words, style, Some(wrap.min(520.0)));
-        words.clamp(p.fonts, 2, wrap.min(520.0));
+        let words = p.lines(&words, style, wrap.min(520.0), 2);
         let words_h = if words.width() > 0.0 { words.height() } else { 0.0 };
         let mut y = card.bottom() - 22.0 - words_h;
-        p.text(&words, left, y, fade(t.on_scrim, 0.82));
-        let mut title = p.layout(title, theme::DISPLAY, None);
-        title.truncate(p.fonts, wrap);
+        p.text(&words, left, y, fade(ink, 0.82));
+        let title = p.line(title, theme::DISPLAY, wrap);
         y -= title.height() + 4.0;
-        p.text(&title, left, y, t.on_scrim);
+        p.text(&title, left, y, ink);
         let when = super::ago(openrp_core::unix_now(), latest.updated);
         let when = if when == "now" { "just now".to_owned() } else { format!("{when} ago") };
         let kicker = if about.is_empty() { when } else { format!("{about}  ·  {when}") };
-        let mut kicker = p.layout(&kicker, theme::SMALL, None);
-        kicker.truncate(p.fonts, wrap);
+        let kicker = p.line(&kicker, theme::SMALL, wrap);
         y -= kicker.height() + 2.0;
-        p.text(&kicker, left, y, fade(t.on_scrim, 0.72));
+        p.text(&kicker, left, y, fade(ink, 0.72));
 
         // A pill that says what a click does.
         let label = p.layout("Continue", theme::LABEL, None);
         let pill = Rect::new(card.x + 20.0, card.y + 18.0, label.width() + 46.0, 30.0);
-        p.rect(pill, mix(fade(t.scrim, 0.9), t.on_scrim, 0.9 * hover), 15.0);
-        let ink = mix(t.on_scrim, [t.scrim[0], t.scrim[1], t.scrim[2], 1.0], hover);
-        icon::draw(p, icon::PLAY, (pill.x + 17.0, pill.y + 15.0), 13.0, ink);
-        p.text(&label, pill.x + 30.0, pill.y + (30.0 - label.height()) * 0.5, ink);
-        p.bordered(card, [0.0; 4], radius, 1.0, fade(t.on_scrim, 0.12 + 0.2 * hover));
+        p.rect(pill, mix(if on_picture { fade(t.scrim, 0.9) } else { t.active }, ink, 0.9 * hover), 15.0);
+        let label_ink = mix(ink, ground, hover);
+        icon::draw(p, icon::PLAY, (pill.x + 17.0, pill.y + 15.0), 13.0, label_ink);
+        p.text(&label, pill.x + 30.0, pill.y + (30.0 - label.height()) * 0.5, label_ink);
+        let outline = if on_picture { fade(ink, 0.12 + 0.2 * hover) } else { mix(t.border, t.border_strong, hover) };
+        p.bordered(card, [0.0; 4], radius, 1.0, outline);
         if hovered {
             ui.cursor = CursorIcon::Pointer;
         }
@@ -323,13 +319,12 @@ impl Chat {
         }
         let click = match tile {
             Tile::Record(record, kind) => {
-                let path = self.library.picture(*kind, record);
-                portrait(p, path.as_deref(), (&record.name, &record.color), card, radius);
+                let path = self.library.picture(record);
                 let band = Rect::new(card.x, card.bottom() - BAND, card.w, BAND);
-                shade(p, card, BAND + 44.0, radius);
-                let mut name = p.layout(&record.name, theme::LABEL, None);
-                name.truncate(p.fonts, card.w - 20.0);
-                p.text(&name, band.x + 10.0, band.y + (BAND - name.height()) * 0.5, t.on_scrim);
+                let whose = (record.name.as_str(), record.color.as_str());
+                let (on_card, _) = face(p, path.as_deref(), whose, (card, radius), (band.y + 6.0, hover));
+                let name = p.line(&record.name, theme::LABEL, card.w - 20.0);
+                p.text(&name, band.x + 10.0, band.y + (BAND - name.height()) * 0.5, on_card);
                 let ink =
                     if record.favorite { t.accent } else { theme::character_color(&t, &record.name, &record.color) };
                 let border = mix(t.border, ink, 0.25 + 0.5 * hover);
@@ -340,18 +335,14 @@ impl Chat {
                 if *kind == Kind::World { Click::Play(record.id.clone()) } else { Click::Chat(record.id.clone()) }
             }
             Tile::Starter(pick) => {
-                let (name, line, color, path) = starter(*pick);
-                let line = if self.starting == Some(name) { "Getting ready…" } else { line };
-                portrait(p, Some(&path), (name, color), card, radius);
-                shade(p, card, BAND + 64.0, radius);
-                let mut line = p.layout(line, theme::TINY, Some(card.w - 20.0));
-                line.clamp(p.fonts, 2, card.w - 20.0);
-                let mut y = card.bottom() - 10.0 - line.height();
-                p.text(&line, card.x + 10.0, y, fade(t.on_scrim, 0.72));
-                let mut name = p.layout(name, theme::LABEL, None);
-                name.truncate(p.fonts, card.w - 20.0);
-                y -= name.height() + 1.0;
-                p.text(&name, card.x + 10.0, y, t.on_scrim);
+                let (name, line, color) = starter(*pick);
+                let line = p.lines(line, theme::TINY, card.w - 20.0, 2);
+                let y = card.bottom() - 10.0 - line.height();
+                let heading = p.line(name, theme::LABEL, card.w - 20.0);
+                let words = y - heading.height() - 1.0;
+                let (on_card, soft) = face(p, None, (name, color), (card, radius), (words, hover));
+                p.text(&line, card.x + 10.0, y, soft);
+                p.text(&heading, card.x + 10.0, words, on_card);
                 let ink = if color.is_empty() { t.accent } else { theme::character_color(&t, "", color) };
                 p.bordered(card, [0.0; 4], radius, 1.0, mix(t.border, ink, 0.25 + 0.5 * hover));
                 Click::Begin(*pick)
@@ -401,11 +392,11 @@ impl Chat {
     }
 }
 
-/// A starter's name, line, colour (a world has none) and picture.
-fn starter(pick: Pick) -> (&'static str, &'static str, &'static str, String) {
+/// A starter's name, line and colour (a world has none).
+fn starter(pick: Pick) -> (&'static str, &'static str, &'static str) {
     match pick {
-        Pick::Person(person) => (person.name, person.line, person.color, person.picture()),
-        Pick::Place(place) => (place.name, place.line, "", place.picture()),
+        Pick::Person(person) => (person.name, person.line, person.color),
+        Pick::Place(place) => (place.name, place.line, ""),
     }
 }
 
@@ -416,8 +407,7 @@ fn heading(p: &mut Painter, (glyph, title): (char, &str), about: &str, (x, y, wi
     icon::draw(p, glyph, (x + 8.0, y + 10.0), 16.0, t.text_muted);
     let label = p.layout(title, theme::HEADING, None);
     p.text(&label, x + 26.0, y + (20.0 - label.height()) * 0.5, t.text);
-    let mut about = p.layout(about, theme::SMALL, None);
-    about.truncate(p.fonts, (width - label.width() - 48.0).max(0.0));
+    let about = p.line(about, theme::SMALL, (width - label.width() - 48.0).max(0.0));
     p.text(&about, x + width - about.width(), y + (20.0 - about.height()) * 0.5, t.text_faint);
     y + 20.0 + 14.0
 }

@@ -9,7 +9,7 @@ use winit::window::CursorIcon;
 
 use crate::app::Action;
 use crate::chat::{ReasoningView, format_cost, group_digits};
-use crate::look::{Atmosphere, Choice, Face, InnerLife, Layout, Look, Size};
+use crate::look::{Backdrop, Choice, Face, InnerLife, Layout, Look, Size};
 use crate::paint::{Painter, Rect, fade, mix};
 use crate::provider::ProviderForm;
 use crate::text::Style;
@@ -280,11 +280,10 @@ impl SettingsView {
                 if let Some(i) = line(p, ui, icon::TYPE, "Text size", about, &Size::labels(), look.size.index()) {
                     picked.size = Size::at(i);
                 }
-                let about = "The world's picture and the scene's weather, behind the story.";
-                if let Some(i) =
-                    line(p, ui, icon::CLOUD_RAIN, "Atmosphere", about, &Atmosphere::labels(), look.atmosphere.index())
+                let about = "The world's picture faded into the page, where it has one.";
+                if let Some(i) = line(p, ui, icon::IMAGE, "Backdrop", about, &Backdrop::labels(), look.backdrop.index())
                 {
-                    picked.atmosphere = Atmosphere::at(i);
+                    picked.backdrop = Backdrop::at(i);
                 }
                 let about = "The characters' private thoughts. Off asks less of small models.";
                 if let Some(i) =
@@ -483,8 +482,7 @@ fn dropdown(p: &mut Painter, ui: &mut Ui, rect: Rect, label: &str) -> bool {
     let hovered = ui.hovered(rect);
     let hover = ui.anim(id(("dropdown", rect.y.to_bits())), hovered);
     p.bordered(rect, mix(t.surface, t.hover, hover), theme::RADIUS_SM, 1.0, t.border_strong);
-    let mut text = p.layout(label, theme::LABEL, None);
-    text.truncate(p.fonts, rect.w - 40.0);
+    let text = p.line(label, theme::LABEL, rect.w - 40.0);
     p.text(&text, rect.x + 12.0, rect.y + (rect.h - text.height()) * 0.5, t.text);
     chevron(p, rect.right() - 20.0, rect.y + rect.h * 0.5 - 2.0, true, t.text_muted);
     if hovered {

@@ -30,12 +30,11 @@
 //! too. A record saved by a newer version of the app is shown but cannot
 //! be saved over.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::clipboard::Clipboard;
-use openrp_core::{Character, LoreEntry, Partner, Persona, Portraits, World, new_id, unix_now};
+use openrp_core::{Character, LoreEntry, Persona, Portraits, World, new_id, unix_now};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
@@ -45,7 +44,7 @@ use crate::color::{ColorPicker, Pick, color_button};
 use crate::editor::Editor;
 use crate::form::{FIELD_PAD, Fields};
 use crate::image::Lookup;
-use crate::paint::{Painter, Rect, fade, mix};
+use crate::paint::{Color, Painter, Rect, fade, mix};
 use crate::text::{FontId, Style};
 use crate::theme;
 use crate::ui::{ButtonStyle, Ui, button, chevron, id, primary};
@@ -716,9 +715,6 @@ pub struct LibraryView {
     shown: Option<Kind>,
     /// Counts changes to the records, so the index knows to filter again.
     revision: u64,
-    /// Paths of the landscapes painted for chats and for worlds without a picture, by
-    /// world, as of a revision.
-    painted: RefCell<(u64, HashMap<String, String>)>,
     /// The index's rows (favourites first) and tag chips, and what they
     /// were worked out for.
     cache: Option<(FilterKey, Vec<usize>, Vec<String>)>,
@@ -851,46 +847,10 @@ impl LibraryView {
         self.portraits.as_ref()?.path(portrait).map(|p| p.to_string_lossy().into_owned())
     }
 
-    /// The picture of `world`: its own, or the landscape painted for it
-    /// ([`crate::scenery`]).
+    /// The picture `record` was given, if it was given one.
     #[must_use]
-    pub fn world_picture(&self, world: &Record) -> String {
-        if let Some(path) = self.portrait_path(&world.portrait) {
-            return path;
-        }
-        self.painted(world.id.clone(), || {
-            let about = format!("{} {}", world.tags.join(" "), world.description);
-            crate::scenery::path(&world.name, &about)
-        })
-    }
-
-    /// The landscape behind a chat with `partner`, lit in their colour: the
-    /// kind of place their description speaks of.
-    #[must_use]
-    pub fn chat_picture(&self, partner: &Partner, palette: &theme::Palette) -> String {
-        let ink = theme::character_color(palette, &partner.name, &partner.color);
-        let color = [ink[0], ink[1], ink[2]];
-        self.painted(format!("{}{}{}", partner.id, theme::to_hex(color), partner.name), || {
-            let about = self.get(Kind::Character, &partner.id).map_or("", |c| c.description.as_str());
-            crate::scenery::tinted(&partner.name, about, color)
-        })
-    }
-
-    /// The path of the picture painted for `key`, which `make` finds: once
-    /// per change to the library, not once per frame.
-    fn painted(&self, key: String, make: impl FnOnce() -> String) -> String {
-        let mut painted = self.painted.borrow_mut();
-        if painted.0 != self.revision {
-            *painted = (self.revision, HashMap::new());
-        }
-        painted.1.entry(key).or_insert_with(make).clone()
-    }
-
-    /// The picture of `record` for its tile or card: a world always has
-    /// one, a person only their own.
-    #[must_use]
-    pub fn picture(&self, kind: Kind, record: &Record) -> Option<String> {
-        if kind == Kind::World { Some(self.world_picture(record)) } else { self.portrait_path(&record.portrait) }
+    pub fn picture(&self, record: &Record) -> Option<String> {
+        self.portrait_path(&record.portrait)
     }
 
     /// Text committed by an input method: to the open form, or the filter.
@@ -1427,8 +1387,7 @@ impl LibraryView {
         for (k, label) in labels.enumerate() {
             let favorite = any_favorite && k == 0;
             let selected = if favorite { self.favorites } else { self.tags.contains(&label.to_lowercase()) };
-            let mut text = p.layout(label, theme::SMALL, None);
-            text.truncate(p.fonts, 200.0);
+            let text = p.line(label, theme::SMALL, 200.0);
             let chip_w = text.width() + 22.0;
             if at.0 + chip_w > x + width && at.0 > x {
                 at = (x, at.1 + CHIP_H + 6.0);
@@ -1492,40 +1451,46 @@ impl LibraryView {
             if hover > 0.0 {
                 p.shadow(Rect::new(card.x, card.y + 6.0, card.w, card.h), fade(t.shadow, hover), radius, 16.0);
             }
-            portrait(p, self.picture(kind, record).as_deref(), (&record.name, &record.color), card, radius);
+            let picture = self.picture(record);
+            let whose = (record.name.as_str(), record.color.as_str());
+            let words = (card.bottom() - CARD_BAND + 11.0, hover);
+            let (ink, soft) = face(p, picture.as_deref(), whose, (card, radius), words);
 
             // The band: name, then the comment that tells it apart, or its description.
             let band = Rect::new(card.x, card.bottom() - CARD_BAND, card.w, CARD_BAND);
-            shade(p, card, CARD_BAND + 46.0, radius);
             let text_w = card.w - 24.0;
-            let mut name = p.layout(&record.name, theme::LABEL, None);
-            name.truncate(p.fonts, text_w);
-            p.text(&name, band.x + 12.0, band.y + 11.0, t.on_scrim);
+            let name = p.line(&record.name, theme::LABEL, text_w);
+            p.text(&name, band.x + 12.0, band.y + 11.0, ink);
             let told = if record.comment.is_empty() {
                 summary(&record.name, &record.description).unwrap_or_else(|| "No description yet".to_owned())
             } else {
                 record.comment.clone()
             };
-            let mut summary = p.layout(&told, theme::SMALL, None);
-            summary.truncate(p.fonts, text_w);
-            p.text(&summary, band.x + 12.0, band.y + 13.0 + name.height(), fade(t.on_scrim, 0.72));
+            let summary = p.line(&told, theme::SMALL, text_w);
+            p.text(&summary, band.x + 12.0, band.y + 13.0 + name.height(), soft);
             let border = if hovered { mix(t.border_strong, t.accent, 0.5 * hover) } else { t.border };
             p.bordered(card, [0.0; 4], radius, 1.0, border);
 
             // Its first tag, and the star: always on a favourite, on hover otherwise.
+            let ground = if picture.is_some() { t.scrim } else { t.active };
             if let Some(tag) = record.tags.first() {
-                let mut text = p.layout(tag, theme::TINY, None);
-                text.truncate(p.fonts, card.w * 0.5);
+                let text = p.line(tag, theme::TINY, card.w * 0.5);
                 let pill = Rect::new(card.x + 8.0, card.y + 8.0, text.width() + 14.0, 20.0);
-                p.rect(pill, t.scrim, 10.0);
-                p.text(&text, pill.x + 7.0, pill.y + (pill.h - text.height()) * 0.5, t.on_scrim);
+                p.rect(pill, ground, 10.0);
+                p.text(&text, pill.x + 7.0, pill.y + (pill.h - text.height()) * 0.5, soft);
             }
             let star_rect = Rect::new(card.right() - 36.0, card.y + 6.0, 30.0, 30.0);
             let on_star = hovered && star_rect.contains(ui.mouse);
             let mut on_control = on_star;
             if record.favorite || hovered {
-                p.rect(star_rect, if on_star { t.scrim } else { fade(t.scrim, 0.7) }, 15.0);
-                let color = if record.favorite { t.accent } else { fade(t.on_scrim, if on_star { 1.0 } else { 0.75 }) };
+                p.rect(star_rect, if on_star { ground } else { fade(ground, 0.7) }, 15.0);
+                let color = if record.favorite && picture.is_some() && t.is_light() {
+                    t.on_scrim
+                } else if record.favorite {
+                    t.accent
+                } else {
+                    fade(ink, if on_star { 1.0 } else { 0.75 })
+                };
                 p.mark_centered(if record.favorite { "★" } else { "☆" }, Style::regular(16.0), star_rect, color);
                 if on_star {
                     ui.cursor = CursorIcon::Pointer;
@@ -1751,8 +1716,7 @@ impl LibraryView {
         );
         fy += 24.0 + row_h + 10.0;
         let line = |text: &str, painter: &mut Painter, color| {
-            let mut text = painter.layout(text, theme::TINY, None);
-            text.truncate(painter.fonts, fw);
+            let text = painter.line(text, theme::TINY, fw);
             painter.text(&text, fx, fy, color);
         };
         if let Some(error) = &form.generate_error {
@@ -1861,9 +1825,8 @@ impl LibraryView {
                 );
                 let age = p.layout(&crate::chat::ago(now, story.updated), theme::TINY, None);
                 p.text(&age, row.right() - 12.0 - age.width(), row.y + (STORY_H - age.height()) * 0.5, t.text_faint);
-                let mut title =
-                    p.layout(if story.title.is_empty() { "Untitled story" } else { &story.title }, theme::SMALL, None);
-                title.truncate(p.fonts, row.w - 36.0 - age.width());
+                let title = if story.title.is_empty() { "Untitled story" } else { &story.title };
+                let title = p.line(title, theme::SMALL, row.w - 36.0 - age.width());
                 p.text(&title, row.x + 12.0, row.y + (STORY_H - title.height()) * 0.5, t.text);
                 if hovered {
                     ui.cursor = CursorIcon::Pointer;
@@ -2128,8 +2091,7 @@ fn section_row(
     chevron(p, cx, cy, open, color);
     let label = p.layout(title, theme::LABEL, None);
     p.text(&label, rect.x + 18.0, row.y + (row.h - label.height()) * 0.5, t.text);
-    let mut summary = p.layout(summary, theme::SMALL, None);
-    summary.truncate(p.fonts, rect.w - label.width() - 40.0);
+    let summary = p.line(summary, theme::SMALL, rect.w - label.width() - 40.0);
     p.text(&summary, rect.right() - summary.width(), row.y + (row.h - summary.height()) * 0.5, t.text_faint);
     if hovered {
         ui.cursor = CursorIcon::Pointer;
@@ -2152,22 +2114,48 @@ fn dots_button(p: &mut Painter, ui: &mut Ui, rect: Rect) -> bool {
 /// square tinted in their colour (`color`, `#rrggbb`, or empty for one
 /// from their name) while there is none (or it is still loading).
 pub fn portrait(p: &mut Painter, path: Option<&str>, (name, color): (&str, &str), rect: Rect, radius: f32) {
-    if let Some(path) = path
-        && let Lookup::Ready(_) = p.image(path, rect, radius)
-    {
+    let found = path.map(|path| p.find(path, rect));
+    if let Some(Lookup::Ready { uv, seen: 1.0 }) = found {
+        p.image(uv, rect, radius, 1.0);
         return;
     }
     let ink = theme::character_color(&p.theme, name, color);
     let light = p.theme.is_light();
     let (top, bottom) = if light { (0.3, 0.12) } else { (0.36, 0.1) };
     p.gradient(rect, mix(p.theme.surface, ink, top), mix(p.theme.surface, ink, bottom), radius);
-    if path.is_some_and(crate::scenery::is_painted) {
-        // Being painted: colour alone until it is there.
-        return;
+    match found {
+        // On its way: their colour alone, which it fades in over. An initial
+        // here would flash by.
+        Some(Lookup::Ready { uv, seen }) => return p.image(uv, rect, radius, seen),
+        Some(Lookup::Loading) => return,
+        Some(Lookup::Failed) | None => {}
     }
     let initial: String = name.trim().chars().next().map(char::to_uppercase).into_iter().flatten().collect();
     let style = Style { font: FontId::SERIF_BOLD, ..Style::semibold(rect.h * 0.46) };
     p.mark_centered(if initial.is_empty() { "?" } else { &initial }, style, rect, ink);
+}
+
+/// Draws the face of a card for whoever or whatever `name` is, `lit` of the
+/// way hovered, its words starting at `words` (from the top of the window):
+/// its picture, darkened behind them, or, when it was given none, a plain
+/// card with its initial in its colour above them. Returns the colours to
+/// write in: the name's, and what follows it.
+pub fn face(
+    p: &mut Painter,
+    path: Option<&str>,
+    (name, color): (&str, &str),
+    (card, radius): (Rect, f32),
+    (words, lit): (f32, f32),
+) -> (Color, Color) {
+    let t = p.theme;
+    if path.is_some() {
+        portrait(p, path, (name, color), card, radius);
+        shade(p, card, card.bottom() - words + 46.0, radius);
+        return (t.on_scrim, fade(t.on_scrim, 0.72));
+    }
+    p.rect(card, mix(t.surface, t.hover, lit * 0.6), radius);
+    portrait(p, None, (name, color), Rect::new(card.x + 11.0, words - 44.0, 34.0, 34.0), 17.0);
+    (t.text, t.text_muted)
 }
 
 /// Darkens the lowest `height` of the picture in `rect` (its corners
@@ -2183,8 +2171,7 @@ pub fn shade(p: &mut Painter, rect: Rect, height: f32, radius: f32) {
 fn header(p: &mut Painter, area: Rect, title: &str, title_x: f32, title_right: f32) {
     let t = p.theme;
     let bar = Rect::new(area.x, area.y, area.w, theme::HEADER_HEIGHT);
-    let mut title = p.layout(title, theme::HEADING, None);
-    title.truncate(p.fonts, (title_right - title_x - 4.0).max(24.0));
+    let title = p.line(title, theme::HEADING, (title_right - title_x - 4.0).max(24.0));
     p.text(&title, title_x + 4.0, bar.y + (bar.h - title.height()) * 0.5, t.text);
 }
 

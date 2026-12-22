@@ -86,11 +86,35 @@ impl Palette {
         }
     }
 
+    /// How a picture behind the page is drawn: as strongly as leaves the
+    /// text over it readable whatever it shows (a test checks). Dark text
+    /// on a light page has far less to spare than light text on a dark one.
+    #[must_use]
+    pub fn backdrop(&self) -> Backdrop {
+        if self.is_light() {
+            Backdrop { contrast: 0.17, tint: 0.42, quiet: 0.45 }
+        } else {
+            Backdrop { contrast: 0.32, tint: 0.55, quiet: 0.42 }
+        }
+    }
+
     /// Whether text is dark on a light background.
     #[must_use]
     pub fn is_light(&self) -> bool {
         self.bg[0] + self.bg[1] + self.bg[2] > 1.5
     }
+}
+
+/// How a picture behind a page is drawn into it (see
+/// [`crate::paint::Painter::backdrop`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Backdrop {
+    /// How far its lightest or darkest part may stray from the page.
+    pub contrast: f32,
+    /// How much of its colours is kept.
+    pub tint: f32,
+    /// What is left of it behind text: the header and the column.
+    pub quiet: f32,
 }
 
 /// Near-black, lit only by white: the default.
@@ -463,6 +487,39 @@ pub const fn icon(size: f32) -> Style {
 #[allow(clippy::float_cmp, reason = "the values compared are computed the same way, so exactly equal")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_reads_over_any_backdrop() {
+        // As `backdrop` in `shader.wgsl` does it, behind text at the top,
+        // where the picture is strongest.
+        let behind = |page: Color, picture: [f32; 3], look: Backdrop| {
+            let light = picture[0] * 0.299 + picture[1] * 0.587 + picture[2] * 0.114;
+            let base = if page[0] + page[1] + page[2] > 1.5 { 1.0 } else { 0.0 };
+            let mixed = |i: usize| {
+                let seen = page[i] + (light - base) * look.contrast + (picture[i] - light) * look.tint;
+                page[i] + (seen.clamp(0.0, 1.0) - page[i]) * look.quiet
+            };
+            [mixed(0), mixed(1), mixed(2), 1.0]
+        };
+        let luminance = |c: Color| {
+            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+        };
+        let contrast = |a: Color, b: Color| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for scheme in Scheme::ALL {
+            let p = scheme.palette();
+            // Every colour a picture could be there, from black to white.
+            for n in 0..125_u8 {
+                let picture = [n % 5, n / 5 % 5, n / 25].map(|v| f32::from(v) / 4.0);
+                let page = behind(p.bg, picture, p.backdrop());
+                let (text, muted) = (contrast(p.text, page), contrast(p.text_muted, page));
+                assert!(text >= 7.0 && muted >= 4.5, "{scheme:?} over {picture:?}: {text:.1}, {muted:.1}");
+            }
+        }
+    }
 
     #[test]
     fn characters_get_their_own_legible_colour() {

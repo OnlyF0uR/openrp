@@ -67,12 +67,6 @@ enum RowClick {
 }
 
 impl Chat {
-    /// Whether Home is what the page shows.
-    fn at_home(&self) -> bool {
-        let empty = |c: &Conversation| c.is_fresh() && c.world.is_none() && !c.roleplay();
-        self.page == Page::Chat && self.open_conversation().is_none_or(empty)
-    }
-
     /// Starts a story in `world` and shows it.
     pub(super) fn play(&mut self, world: String) {
         self.new_conversation();
@@ -131,17 +125,13 @@ impl Chat {
         }
     }
 
-    /// A starter picked on Home was made: it joins the library, and the
-    /// chat with them, or a story in the world with its cast, begins, unless
-    /// the user went elsewhere meanwhile.
-    pub fn starter_made(&mut self, made: crate::starters::Made, actions: &mut Vec<Action>) {
+    /// Begins with a starter picked on Home: it joins the library, and the
+    /// chat with them, or a story in the world with its cast, opens.
+    pub(super) fn begin_starter(&mut self, pick: crate::starters::Pick, actions: &mut Vec<Action>) {
         use crate::starters::Pick;
-        let waiting = self.starting.take().is_some();
-        self.library.add_starter(made.characters, made.world, actions);
-        if !waiting || !self.at_home() {
-            return;
-        }
-        match made.pick {
+        let (characters, world) = crate::starters::make(pick);
+        self.library.add_starter(characters, world, actions);
+        match pick {
             Pick::Person(person) => self.chat_with(&person.id(), false, actions),
             Pick::Place(place) => {
                 self.play(place.id());
@@ -402,7 +392,7 @@ impl Chat {
         let world = conversation.world.clone();
         let world = world.as_deref().and_then(|w| self.library.get(Kind::World, w));
         let world_name = world.map_or("A deleted world".to_owned(), |w| w.name.clone());
-        let banner = world.map(|w| self.library.world_picture(w));
+        let banner = world.and_then(|w| self.library.picture(w));
         // The persona the user plays, for the note that tells it apart.
         let persona_note = player.as_ref().and_then(|player| {
             let personas = self.library.list(Kind::Persona);
@@ -442,17 +432,16 @@ impl Chat {
             let band = Rect::new(x, rect.bottom() - 38.0, content_w, 38.0);
             shade(p, rect, 80.0, theme::RADIUS + 2.0);
             let style = Style { font: FontId::SERIF_BOLD, size: 17.0, line_height: 1.3 };
-            let mut name = p.layout(&world_name, style, None);
-            name.truncate(p.fonts, content_w - 24.0);
+            let name = p.line(&world_name, style, content_w - 24.0);
             p.text(&name, band.x + 12.0, band.y + (band.h - name.height()) * 0.5, t.on_scrim);
             p.bordered(rect, [0.0; 4], theme::RADIUS + 2.0, 1.0, fade(t.border_strong, 0.6));
             y += BANNER_H + 18.0;
         } else {
             let style = Style { font: FontId::SERIF_BOLD, size: 19.0, line_height: 1.3 };
-            let mut name = p.layout(&world_name, style, None);
-            name.truncate(p.fonts, content_w - 2.0 * TEXT_INSET);
+            let name = p.line(&world_name, style, content_w - 2.0 * TEXT_INSET);
+            y += 10.0;
             p.text(&name, tx, y, t.text);
-            y += name.height() + 14.0;
+            y += name.height() + 16.0;
         }
 
         // The scene, in the story's serif; clicking it edits it.
@@ -660,10 +649,8 @@ fn person(
     }
     let text_x = face.right() + 12.0;
     let width = (right - text_x).max(24.0);
-    let mut label = p.layout(name, theme::LABEL, None);
-    label.truncate(p.fonts, width);
-    let mut line = p.layout(about, if thinking { MIND } else { theme::SMALL }, None);
-    line.truncate(p.fonts, width);
+    let label = p.line(name, theme::LABEL, width);
+    let line = p.line(about, if thinking { MIND } else { theme::SMALL }, width);
     let block = label.height() + 2.0 + line.height();
     let top = row.y + (row.h - block) * 0.5;
     p.text(&label, text_x, top, if here { t.text } else { t.text_muted });
@@ -678,11 +665,9 @@ fn mind_card(p: &mut Painter, (panel, row): (Rect, Rect), member: &CastMember, a
     let t = p.theme;
     let ink = theme::character_color(&t, &member.name, &member.color);
     let wrap = MIND_W - 32.0;
-    let mut who = p.layout(about.unwrap_or_default(), theme::SMALL, Some(wrap));
-    who.clamp(p.fonts, 3, wrap);
+    let who = p.lines(about.unwrap_or_default(), theme::SMALL, wrap, 3);
     let who_h = if about.is_some() { who.height() + 10.0 } else { 0.0 };
-    let mut mind = p.layout(&member.mind, MIND_WHOLE, Some(wrap));
-    mind.clamp(p.fonts, MIND_LINES, wrap);
+    let mind = p.lines(&member.mind, MIND_WHOLE, wrap, MIND_LINES);
     let h = who_h + mind.height() + 28.0;
     let y = row.y.min(panel.bottom() - h - 12.0).max(panel.y + 12.0).round();
     let card = Rect::new(panel.x - theme::GAP - MIND_W, y, MIND_W, h);
@@ -793,23 +778,19 @@ mod tests {
     }
 
     #[test]
-    fn a_starter_begins_unless_the_user_moved_on() {
+    fn a_starter_joins_the_library_once_and_begins() {
         use crate::starters::{self, Pick};
-        let make = |pick| starters::make(pick, |_| Err("no disk".into())).0;
         let mut chat = Chat::new(None, Reasoning::Auto, Vec::new());
         let mut actions = Vec::new();
-        chat.starting = Some("Saltmere");
-        chat.starter_made(make(Pick::Place(&starters::PLACES[0])), &mut actions);
-        assert!(chat.starting.is_none());
+        chat.begin_starter(Pick::Place(&starters::PLACES[0]), &mut actions);
         assert_eq!(chat.current().cast.len(), 3);
         let world = chat.current().world.clone().expect("a story in it");
         assert_eq!(chat.library.get(Kind::World, &world).map(|w| w.name.as_str()), Some("Saltmere"));
-        // Picked again, or arriving late: in the library, once, and nothing opens.
-        chat.starting = Some("Wren Alder");
+        // One of its cast, picked on their own: in the library already.
         let wren = starters::offered().next().expect("someone");
-        chat.starter_made(make(Pick::Person(wren)), &mut actions);
+        chat.begin_starter(Pick::Person(wren), &mut actions);
         assert_eq!(chat.library.list(Kind::Character).len(), 3);
-        assert_eq!(chat.current().world, Some(world), "the story stays open");
+        assert!(chat.current().is_chat(), "a chat with them opens");
     }
 
     #[test]

@@ -442,10 +442,8 @@ impl Spotlight {
             if selected || hovered {
                 p.rect(item, if selected { t.active } else { t.hover }, theme::RADIUS);
             }
-            let mut title = p.layout(&row.title, theme::BODY, None);
-            let mut detail = p.layout(&row.detail, theme::SMALL, None);
-            detail.truncate(p.fonts, item.w * 0.4);
-            title.truncate(p.fonts, item.w - detail.width() - 44.0);
+            let detail = p.line(&row.detail, theme::SMALL, item.w * 0.4);
+            let title = p.line(&row.title, theme::BODY, item.w - detail.width() - 44.0);
             p.text(&title, item.x + 14.0, item.y + (ROW_H - title.height()) * 0.5, t.text);
             p.text(
                 &detail,

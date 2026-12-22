@@ -157,7 +157,7 @@ impl Chat {
                     (title, place) => (title, place.unwrap_or("")),
                 };
                 // Its world's picture, as its face.
-                let picture = world.map(|w| self.library.world_picture(w));
+                let picture = world.and_then(|w| self.library.picture(w));
                 portrait(p, picture.as_deref(), (place.unwrap_or(name), ""), face, 8.0);
                 (name, about.to_owned())
             };
@@ -187,12 +187,10 @@ impl Chat {
                 age.width() + 16.0
             };
 
-            let mut title = p.layout(name, theme::LABEL, None);
-            title.truncate(p.fonts, item.w - 48.0 - right_w);
+            let title = p.line(name, theme::LABEL, item.w - 48.0 - right_w);
             let bright = if selected { 1.0 } else { 0.4 + 0.6 * hover };
             p.text(&title, item.x + 48.0, item.y + 6.0, mix(t.text_muted, t.text, bright));
-            let mut about = p.layout(&about, theme::TINY, None);
-            about.truncate(p.fonts, item.w - 58.0);
+            let about = p.line(&about, theme::TINY, item.w - 58.0);
             p.text(&about, item.x + 48.0, item.y + 25.0, t.text_faint);
             if hovered {
                 ui.cursor = CursorIcon::Pointer;

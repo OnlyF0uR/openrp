@@ -9,7 +9,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,11 +41,12 @@ use crate::theme::{Palette, Scheme};
 use crate::titlebar::{self, Command, Grab};
 use crate::ui::{Ui, latin, primary};
 
-/// How long the weather behind a story moves on its own after the last
-/// thing the user did, in seconds; then it rests, and so does the GPU.
-const AMBIENT_SECS: f32 = 60.0;
-/// Time between two frames that only move the weather: 30 a second.
-const AMBIENT_FRAME: Duration = Duration::from_millis(33);
+/// How long the page left stays on screen while the story opened is read
+/// from disk. That takes a few milliseconds: showing an empty page for them
+/// is a flicker.
+const HOLD: Duration = Duration::from_millis(120);
+/// Most workers decoding pictures at once.
+const DECODERS: usize = 4;
 /// Length of the cross-fade when the colour scheme changes.
 const THEME_FADE_SECS: f32 = 0.25;
 
@@ -137,8 +138,6 @@ pub enum WorkerEvent {
     /// The portrait picker closed: the name of the copied-in file, `None`
     /// when cancelled, or why it failed.
     PortraitPicked(Result<Option<String>, String>),
-    /// A starter's records are ready to join the library.
-    StarterMade(crate::starters::Made),
     /// Character cards were read: the characters (portraits copied in)
     /// and, for each file that could not be, why.
     CardsImported {
@@ -235,9 +234,6 @@ pub enum Action {
     PickPortrait,
     /// Ask for character cards (PNG or JSON) and read them in.
     ImportCards,
-    /// Add a starter to the library, painting its portraits, then begin
-    /// with it.
-    AddStarter(crate::starters::Pick),
     /// Ask for a lorebook and read its entries, for the open form.
     ImportLore,
     /// Ask where to save a character card and write it: a PNG made from
@@ -380,16 +376,12 @@ pub struct App {
     restart: Option<PathBuf>,
     /// When the title bar strip was last pressed, to maximize on a second press.
     title_press: Option<f32>,
-    /// The interface changed since it was last drawn; a frame without it
-    /// only moves the weather.
-    stale: bool,
-    /// The last frame drew weather that moves.
-    living: bool,
-    /// Seconds the weather has been moving for, and when it last did.
-    sky: f32,
-    last_drift: Instant,
-    /// When the user last did something in the window.
-    last_input: Instant,
+    /// When the story being read from disk was opened: the page before it
+    /// stays on screen meanwhile (see [`HOLD`]).
+    opened: Option<Instant>,
+    /// Whether the window is maximized, as of its last change of size:
+    /// asking is a round trip to an X server, too slow for every frame.
+    maximized: bool,
 }
 
 impl App {
@@ -517,13 +509,11 @@ impl App {
             quit: false,
             restart: None,
             title_press: None,
-            stale: true,
-            living: false,
-            sky: 0.0,
-            last_drift: now,
-            last_input: now,
+            opened: None,
+            maximized: false,
         };
         app.ui.focused = true;
+        app.maximized = app.window.is_maximized();
         if connected {
             app.enter_chat();
         }
@@ -730,9 +720,6 @@ impl App {
     pub fn window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         let scale = self.scale();
         let mut actions = Vec::new();
-        if !matches!(event, WindowEvent::RedrawRequested) {
-            self.last_input = Instant::now();
-        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
@@ -742,7 +729,10 @@ impl App {
                 }
                 return;
             }
-            WindowEvent::Resized(size) => self.renderer.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                self.renderer.resize(size.width, size.height);
+                self.maximized = self.window.is_maximized();
+            }
             WindowEvent::Focused(focused) => self.ui.focused = focused,
             WindowEvent::ModifiersChanged(mods) => self.ui.mods = mods.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -754,7 +744,7 @@ impl App {
                     let now = self.start.elapsed().as_secs_f32();
                     // The title bar and the window's edges take the press
                     // themselves; the page never sees it.
-                    match titlebar::grab(self.view(), self.ui.mouse, self.window.is_maximized()) {
+                    match titlebar::grab(self.view(), self.ui.mouse, self.maximized) {
                         Some(Grab::Resize(direction)) => {
                             let _ = self.window.drag_resize_window(direction);
                         }
@@ -887,7 +877,6 @@ impl App {
                 chat.library_loaded(worlds, characters, personas, portraits);
             }
             (WorkerEvent::PortraitPicked(result), Screen::Chat(chat)) => chat.portrait_picked(result),
-            (WorkerEvent::StarterMade(made), Screen::Chat(chat)) => chat.starter_made(made, &mut actions),
             (WorkerEvent::CardsImported { characters, errors }, Screen::Chat(chat)) => {
                 chat.cards_imported(characters, errors, &mut actions);
             }
@@ -1071,19 +1060,6 @@ impl App {
                 };
                 self.spawn(move |_, _| import_cards(&portraits));
             }
-            Action::AddStarter(pick) => {
-                let portraits = self.library.as_ref().map(|store| store.portraits.clone());
-                self.spawn(move |_, _| {
-                    let (made, problems) = crate::starters::make(pick, |png| {
-                        let portraits = portraits.as_ref().ok_or("there is no data folder")?;
-                        portraits.add(png).map_err(|e| e.to_string())
-                    });
-                    for problem in problems {
-                        log::error(format!("could not save a starter's portrait: {problem}"));
-                    }
-                    WorkerEvent::StarterMade(made)
-                });
-            }
             Action::ImportLore => self.spawn(|_, _| {
                 let picked =
                     platform::pick_files("Import a lorebook", ("Lorebooks and cards", &["json", "png"]), false);
@@ -1222,8 +1198,6 @@ impl App {
                 self.gpu_retry = None;
                 let size = self.window.inner_size();
                 self.renderer.resize(size.width, size.height);
-                // The last frame's glyphs and pictures are gone with it.
-                self.stale = true;
             }
             Err(e) => {
                 log::error(format!("cannot restore the GPU: {e}"));
@@ -1232,32 +1206,9 @@ impl App {
         }
     }
 
-    /// Asks for a frame in which the interface is drawn afresh.
-    fn redraw(&mut self) {
-        self.stale = true;
+    /// Asks for a frame.
+    fn redraw(&self) {
         self.window.request_redraw();
-    }
-
-    /// Whether the weather behind the story moves right now: only in the
-    /// window in use, and for [`AMBIENT_SECS`] after the last thing done in it.
-    fn ambient(&self) -> bool {
-        self.ui.focused
-            && self.living
-            && self.last_input.elapsed().as_secs_f32() < AMBIENT_SECS
-            && self.window.is_minimized() != Some(true)
-    }
-
-    /// Moves the weather's clock on to `now`; it slows to a stop before
-    /// it rests, so nothing freezes mid-fall.
-    fn drift(&mut self, now: Instant) {
-        let dt = (now - self.last_drift).as_secs_f32().min(0.1);
-        self.last_drift = now;
-        if self.ambient() {
-            let left = AMBIENT_SECS - self.last_input.elapsed().as_secs_f32();
-            // From a full turn of its patterns back to the start: a clock
-            // that runs for days loses the precision to move smoothly.
-            self.sky = (self.sky + dt * (left / 6.0).clamp(0.0, 1.0)) % 3600.0;
-        }
     }
 
     /// Builds and presents one frame.
@@ -1267,15 +1218,13 @@ impl App {
         }
         self.tick();
         let now = Instant::now();
-        self.drift(now);
-        if !std::mem::take(&mut self.stale) && self.living {
-            // Only the weather moved: the last frame again, a little later.
-            crate::paint::set_weather_clock(&mut self.instances, self.sky);
-            let (scale, bg) = (self.scale(), self.palette.bg);
-            let uploads = (&mut self.atlas.uploads, &mut self.images.uploads);
-            if self.renderer.render(&self.instances, uploads.0, uploads.1, scale, bg) == Frame::Retry {
-                self.redraw();
-            }
+        // A minimized window has next to no size (160 by 28 on Windows) and
+        // shows nothing: laying the page out for it is waste, and undone as
+        // soon as it is restored, which asks for a frame.
+        if cfg!(windows) && self.window.is_minimized() == Some(true) {
+            // Timers count from the last frame: without this they would be
+            // due at once, over and over (see `control_flow`).
+            self.last_frame = now;
             return;
         }
         let dt = (now - self.last_frame).as_secs_f32().min(0.05);
@@ -1299,7 +1248,8 @@ impl App {
 
         let scale = self.scale();
         let view = self.view();
-        let maximized = self.window.is_maximized();
+        let maximized = self.maximized;
+        self.images.now = self.ui.time;
         let mut actions = Vec::new();
         let mut command = None;
         // A second pass runs only if the glyph atlas overflowed mid-frame.
@@ -1312,7 +1262,6 @@ impl App {
                 view,
                 &self.palette,
             );
-            painter.clock = self.sky;
             match &mut self.screen {
                 Screen::Login(login) => login.draw(&mut painter, &mut self.ui, view, &mut actions),
                 Screen::Chat(chat) => chat.draw(&mut painter, &mut self.ui, view, self.scheme, &mut actions),
@@ -1333,15 +1282,17 @@ impl App {
             Some(Command::Close) => self.quit = true,
             None => {}
         }
-        let drawn = self.renderer.render(
-            &self.instances,
-            &mut self.atlas.uploads,
-            &mut self.images.uploads,
-            scale,
-            self.palette.bg,
-        );
+        // What a frame not shown uploads waits for the next.
+        let opening = self.shown && matches!(&self.screen, Screen::Chat(chat) if chat.opening());
+        self.opened = opening.then(|| self.opened.unwrap_or(now));
+        let held = self.opened.is_some_and(|since| now - since < HOLD);
+        let drawn = if held {
+            Frame::Skipped
+        } else {
+            let uploads = (&mut self.atlas.uploads, &mut self.images.uploads);
+            self.renderer.render(&self.instances, uploads.0, uploads.1, scale, self.palette.bg)
+        };
         self.ui.end();
-        self.living = crate::paint::set_weather_clock(&mut self.instances, self.sky);
         if drawn == Frame::Retry {
             // The surface was set up again: draw this frame onto it.
             self.redraw();
@@ -1376,21 +1327,31 @@ impl App {
         }
         let busy = matches!(&self.screen, Screen::Chat(chat) if chat.is_busy());
         self.apply(actions);
-        // One worker per frame's misses, decoding them in turn, so a page
-        // of images never decodes dozens at once.
-        let mut wanted = self.images.take_wanted();
-        if let Some(last) = wanted.pop() {
-            self.spawn(move |_, proxy| {
-                for key in wanted {
-                    let pixels = image::thumbnail(&key);
-                    let _ = proxy.send_event(WorkerEvent::Thumbnail(key, pixels));
-                }
-                let pixels = image::thumbnail(&last);
-                WorkerEvent::Thumbnail(last, pixels)
-            });
-        }
-        if self.ui.animating || busy {
+        self.decode_pictures();
+        // While the last page is held, what comes next is the story read
+        // (or `HOLD` running out, see `control_flow`).
+        if !held && (self.ui.animating || self.images.fading || busy) {
             self.redraw();
+        }
+    }
+
+    /// Decodes the pictures the last frame lacked, a few files at a time:
+    /// each as soon as a worker is free, never dozens at once.
+    fn decode_pictures(&mut self) {
+        let wanted = self.images.take_wanted();
+        let workers = wanted.len().min(DECODERS);
+        let queue = Arc::new(Mutex::new(wanted.into_iter()));
+        for _ in 0..workers {
+            let (queue, proxy) = (Arc::clone(&queue), self.proxy.clone());
+            std::thread::spawn(move || {
+                let next = || queue.lock().ok()?.next();
+                while let Some(file) = next() {
+                    image::thumbnails(file, |key, pixels| {
+                        // Fails only once the app is closing.
+                        let _ = proxy.send_event(WorkerEvent::Thumbnail(key, pixels));
+                    });
+                }
+            });
         }
     }
 
@@ -1403,34 +1364,22 @@ impl App {
     /// chat has something to do (a retry, a stream to check on).
     pub fn control_flow(&self) -> ControlFlow {
         let blink = self.ui.focused.then(|| self.last_frame + Duration::from_secs_f32(self.ui.next_blink().max(0.01)));
+        let held = self.opened.map(|since| since + HOLD).filter(|at| *at > self.last_frame);
         let chat = match &self.screen {
             Screen::Chat(chat) => chat.next_deadline(),
             Screen::Login(_) => None,
         };
-        let sky = self.ambient().then(|| self.last_drift + AMBIENT_FRAME);
-        match blink.into_iter().chain(chat).chain(self.models_retry).chain(self.gpu_retry).chain(sky).min() {
+        match blink.into_iter().chain(chat).chain(self.models_retry).chain(self.gpu_retry).chain(held).min() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         }
     }
 
     /// A timer fired: runs the chat's due work, even while the window is
-    /// hidden and gets no frames, and redraws: for the caret, or only the
-    /// weather when nothing else was due.
+    /// hidden and gets no frames, and redraws.
     pub fn wake(&mut self) {
-        let now = Instant::now();
-        let blink = self.ui.focused && now >= self.last_frame + Duration::from_secs_f32(self.ui.next_blink().max(0.01));
-        let chat = match &self.screen {
-            Screen::Chat(chat) => chat.next_deadline(),
-            Screen::Login(_) => None,
-        };
-        let due = blink || chat.into_iter().chain(self.models_retry).chain(self.gpu_retry).any(|at| at <= now);
         self.tick();
-        if due || !self.ambient() {
-            self.redraw();
-        } else {
-            self.window.request_redraw();
-        }
+        self.redraw();
     }
 
     /// Sends due retries and drops silent streams.
@@ -1889,7 +1838,7 @@ mod tests {
     fn writer_keeps_order_and_flushes_on_drop() {
         let dir = std::env::temp_dir().join(format!("openrp-writer-{}", std::process::id())).join("sessions");
         let session = |id: &str, updated| Session { id: id.into(), title: id.into(), updated, ..Session::default() };
-        let failures = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let failures = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&failures);
         let mut writer = Writer::start(Some(dir.clone()), move |text| seen.lock().unwrap().push(text));
         writer.send(Job::SaveSession(session("a", 1)));

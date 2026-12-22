@@ -1,10 +1,11 @@
 //! Immediate-mode drawing API on top of [`Instance`]s.
 
+use std::rc::Rc;
+
 use crate::gpu::Instance;
-use crate::image::{ImageAtlas, ImageKey, Lookup};
-use crate::look::Weather;
-use crate::text::{Align, Fonts, GlyphAtlas, Style, TextLayout};
-use crate::theme::Palette;
+use crate::image::{ImageAtlas, Lookup};
+use crate::text::{Align, Cut, Fonts, GlyphAtlas, Style, TextLayout};
+use crate::theme::{self, Palette};
 
 /// Straight-alpha sRGB colour.
 pub type Color = [f32; 4];
@@ -90,19 +91,17 @@ const KIND_SHAPE: f32 = 0.0;
 const KIND_GLYPH: f32 = 1.0;
 const KIND_IMAGE: f32 = 2.0;
 const KIND_GRADIENT: f32 = 3.0;
-const KIND_WEATHER: f32 = 4.0;
+const KIND_BACKDROP: f32 = 4.0;
 
-/// Sets the clock of the weather among `instances` that moves; returns
-/// whether there is any. A frame in which only the weather moved is the
-/// last one's instances with this one number changed: nothing is laid out
-/// again.
-pub fn set_weather_clock(instances: &mut [Instance], clock: f32) -> bool {
-    let mut any = false;
-    for instance in instances.iter_mut().filter(|i| i.params[3] == KIND_WEATHER && i.uv[0] > 0.0) {
-        instance.params[2] = clock;
-        any = true;
-    }
-    any
+/// The size of the thumbnail a [`Painter::backdrop`] is drawn from. Small
+/// for a page's width: stretched, it is soft, with nothing in it as fine as
+/// the letters over it.
+pub const BACKDROP: (u32, u32) = (512, 216);
+
+/// The texels `uv` half a texel in, so filtering a stretched picture never
+/// reaches the atlas's neighbouring ones.
+fn within(uv: [f32; 4]) -> [f32; 4] {
+    [uv[0] + 0.5, uv[1] + 0.5, uv[2] - 1.0, uv[3] - 1.0]
 }
 
 /// Records draw calls for one frame.
@@ -117,8 +116,6 @@ pub struct Painter<'a> {
     clip: Rect,
     /// Colours of the active scheme.
     pub theme: Palette,
-    /// Seconds the weather has been moving for ([`Painter::weather`]).
-    pub clock: f32,
     /// Set when the glyph atlas ran out of space mid-frame.
     pub atlas_full: bool,
 }
@@ -136,99 +133,61 @@ impl<'a> Painter<'a> {
         out.clear();
         atlas.next_frame();
         images.next_frame();
-        Self { fonts, atlas, images, out, scale, clip: viewport, theme: *theme, clock: 0.0, atlas_full: false }
+        Self { fonts, atlas, images, out, scale, clip: viewport, theme: *theme, atlas_full: false }
     }
 
-    /// Draws the image file at `path` scaled to cover `rect` (cropping the
-    /// overflow) with rounded corners. Until its thumbnail is decoded, or if
-    /// it cannot be, nothing is drawn and the result says why.
-    pub fn image(&mut self, path: &str, rect: Rect, radius: f32) -> Lookup {
+    /// Finds the image file at `path` scaled to cover `rect`, for
+    /// [`Painter::image`] to draw. Until it is decoded, or if it cannot be,
+    /// the answer says why there is nothing to draw.
+    pub fn find(&mut self, path: &str, rect: Rect) -> Lookup {
         // Don't decode what is scrolled out of view.
         let seen = self.clip.intersect(rect);
         if seen.w <= 0.0 || seen.h <= 0.0 {
             return Lookup::Loading;
         }
-        let s = self.scale;
-        let (left, top) = ((rect.x * s).round(), (rect.y * s).round());
-        // The size alone decides the key: scrolling must not re-decode.
-        let (width, height) = ((rect.w * s).round(), (rect.h * s).round());
+        // The size alone decides the thumbnail: scrolling must not re-decode.
+        let (width, height) = ((rect.w * self.scale).round(), (rect.h * self.scale).round());
         let (w, h) = crate::image::thumb_size(width, height);
-        if crate::scenery::is_painted(path) {
-            return self.painted(path, Rect::new(left / s, top / s, width / s, height / s), radius, (w, h));
-        }
-        let key = ImageKey { path: path.to_owned(), w, h };
-        let lookup = self.images.lookup(&key);
-        if let Lookup::Ready(uv) = lookup {
+        match self.images.lookup(path, (w, h)) {
             // Exactly the thumbnail's pixels, so texels map one to one. A
-            // picture larger than a thumbnail gets is stretched: half a
-            // texel in, so filtering never reaches its neighbours.
-            let stretched = (w as f32) < width || (h as f32) < height;
-            let uv = if stretched { [uv[0] + 0.5, uv[1] + 0.5, uv[2] - 1.0, uv[3] - 1.0] } else { uv };
-            self.push(
-                Rect::new(left / s, top / s, width / s, height / s),
-                [1.0; 4],
-                [1.0; 4],
-                [radius, 0.0, 0.0, KIND_IMAGE],
-                uv,
-            );
-        }
-        lookup
-    }
-
-    /// Draws a picture the app paints, wanted at `(w, h)` pixels, over
-    /// `rect`. Painting is slow, and a tile that follows the window's width
-    /// asks for a new size each frame it is dragged: sizes come in steps,
-    /// and the middle of the next one up is drawn a little smaller.
-    fn painted(&mut self, path: &str, rect: Rect, radius: f32, (w, h): (u32, u32)) -> Lookup {
-        let (tw, th) = (crate::image::step_up(w), crate::image::step_up(h));
-        let key = ImageKey { path: path.to_owned(), w: tw, h: th };
-        let lookup = self.images.lookup(&key);
-        if let Lookup::Ready(uv) = lookup {
-            // The largest part of it with the proportions asked for.
-            let (tw, th) = (tw as f32, th as f32);
-            let part = (tw / w.max(1) as f32).min(th / h.max(1) as f32);
-            let (cw, ch) = (w as f32 * part, h as f32 * part);
-            let uv = [uv[0] + (tw - cw) * 0.5 + 0.5, uv[1] + (th - ch) * 0.5 + 0.5, cw - 1.0, ch - 1.0];
-            self.push(rect, [1.0; 4], [1.0; 4], [radius, 0.0, 0.0, KIND_IMAGE], uv);
-        }
-        lookup
-    }
-
-    /// Draws the image at `path` over `rect` from a thumbnail of exactly
-    /// `(w, h)` pixels, whatever size `rect` is: a large picture behind a
-    /// page keeps one thumbnail while the window is resized. `rect` should
-    /// have the thumbnail's proportions.
-    pub fn stretched(&mut self, path: &str, rect: Rect, radius: f32, alpha: f32, (w, h): (u32, u32)) {
-        let key = ImageKey { path: path.to_owned(), w, h };
-        if let Lookup::Ready(uv) = self.images.lookup(&key) {
-            // Inset half a texel, so filtering never reaches the atlas's
-            // neighbouring images.
-            let uv = [uv[0] + 0.5, uv[1] + 0.5, uv[2] - 1.0, uv[3] - 1.0];
-            self.push(rect, [1.0, 1.0, 1.0, alpha], [1.0; 4], [radius, 0.0, 0.0, KIND_IMAGE], uv);
+            // picture larger than a thumbnail gets is stretched.
+            Lookup::Ready { uv, seen } if (w as f32) < width || (h as f32) < height => {
+                Lookup::Ready { uv: within(uv), seen }
+            }
+            lookup => lookup,
         }
     }
 
-    /// Draws `weather` over the page `rect` in `color`, thinned to `within`
-    /// over the column of text from `column.0`, `column.1` wide. It moves
-    /// with [`Painter::clock`] when `living`, else it holds still.
-    pub fn weather(
-        &mut self,
-        rect: Rect,
-        radius: f32,
-        (weather, living): (Weather, bool),
-        color: Color,
-        (column, within): ((f32, f32), f32),
-    ) {
+    /// Draws the picture found at `uv` over `rect`, `seen` of the way faded
+    /// in, with rounded corners.
+    pub fn image(&mut self, uv: [f32; 4], rect: Rect, radius: f32, seen: f32) {
+        let s = self.scale;
+        let snap = |v: f32| (v * s).round() / s;
+        let rect = Rect::new(snap(rect.x), snap(rect.y), snap(rect.w), snap(rect.h));
+        self.push(rect, [1.0, 1.0, 1.0, seen], [1.0; 4], [radius, 0.0, 0.0, KIND_IMAGE], uv);
+    }
+
+    /// Draws the picture at `path` behind the page `rect` is the top of,
+    /// `seen` of the way faded in: its light and dark drawn together until
+    /// the page's text reads over any of it, its colours kept, sinking into
+    /// the page by its foot, and quieter still behind the header and the
+    /// `column` of text (its left edge and width). `rect` should have the proportions of
+    /// [`BACKDROP`], the one thumbnail it keeps while the window is resized.
+    /// Returns whether there was a picture to draw.
+    pub fn backdrop(&mut self, path: &str, rect: Rect, radius: f32, seen: f32, column: (f32, f32)) -> bool {
+        let Lookup::Ready { uv, seen: decoded } = self.images.lookup(path, BACKDROP) else { return false };
+        let theme::Backdrop { contrast, tint, quiet } = self.theme.backdrop();
+        let page = self.theme.bg;
+        // Where the text stands, measured from the picture's middle.
         let middle = column.0 + column.1 * 0.5 - (rect.x + rect.w * 0.5);
-        // Held still some way in, once everything has spread out.
-        let clock = if living { self.clock } else { 40.0 };
         self.push(
             rect,
-            color,
-            [middle, column.1 * 0.5, within, 0.0],
-            [radius, weather.code(), clock, KIND_WEATHER],
-            [f32::from(u8::from(living)), 0.0, 0.0, 0.0],
+            [page[0], page[1], page[2], seen * decoded],
+            [contrast, tint, middle, column.1 * 0.5],
+            [radius, quiet, 0.0, KIND_BACKDROP],
+            within(uv),
         );
+        true
     }
 
     /// Restricts subsequent drawing to `rect` (intersected with the current
@@ -291,10 +250,36 @@ impl<'a> Painter<'a> {
         self.push(rect, color, color, [radius, 0.0, blur.max(0.01), KIND_SHAPE], [0.0; 4]);
     }
 
-    /// Lays out text with this frame's scale.
+    /// Lays out text with this frame's scale, or finds it laid out in one
+    /// of the last frames.
     #[must_use]
-    pub fn layout(&self, text: &str, style: Style, max_width: Option<f32>) -> TextLayout {
-        TextLayout::new(self.fonts, text, style, max_width, self.scale)
+    pub fn layout(&self, text: &str, style: Style, max_width: Option<f32>) -> Rc<TextLayout> {
+        let make = || TextLayout::new(self.fonts, text, style, max_width, self.scale);
+        self.fonts.layouts.borrow_mut().get(text, (style, max_width, Cut::Never, self.scale), make)
+    }
+
+    /// Lays out one line of text, ending it with an ellipsis where it is
+    /// wider than `width`.
+    #[must_use]
+    pub fn line(&self, text: &str, style: Style, width: f32) -> Rc<TextLayout> {
+        let make = || {
+            let mut layout = TextLayout::new(self.fonts, text, style, None, self.scale);
+            layout.truncate(self.fonts, width);
+            layout
+        };
+        self.fonts.layouts.borrow_mut().get(text, (style, None, Cut::Width(width), self.scale), make)
+    }
+
+    /// Lays out text wrapped at `width`, ending it with an ellipsis after
+    /// `lines` lines.
+    #[must_use]
+    pub fn lines(&self, text: &str, style: Style, width: f32, lines: usize) -> Rc<TextLayout> {
+        let make = || {
+            let mut layout = TextLayout::new(self.fonts, text, style, Some(width), self.scale);
+            layout.clamp(self.fonts, lines, width);
+            layout
+        };
+        self.fonts.layouts.borrow_mut().get(text, (style, Some(width), Cut::Lines(lines), self.scale), make)
     }
 
     /// Draws a laid-out block with its top-left at `(x, y)`.

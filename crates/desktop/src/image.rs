@@ -2,7 +2,7 @@
 //!
 //! [`Painter::image`](crate::paint::Painter::image) asks the [`ImageAtlas`]
 //! for a thumbnail of a file at an exact pixel size. A miss is queued; the
-//! app decodes it on a worker ([`thumbnail`]) and hands the pixels back with
+//! app decodes it on a worker ([`thumbnails`]) and hands the pixels back with
 //! [`ImageAtlas::insert`]. Decoded pixels are not kept on the CPU: an image
 //! evicted from the atlas is decoded again when it scrolls back into view,
 //! so memory stays bounded by the atlas.
@@ -43,40 +43,53 @@ pub struct ImageKey {
     pub h: u32,
 }
 
-/// The size a picture wanted `side` pixels wide (or tall) is painted at: the
-/// next of a few steps, no more than about a tenth larger. Small ones, whose
-/// size only the zoom changes, are painted as asked.
-#[must_use]
-pub fn step_up(side: u32) -> u32 {
-    let step = match side {
-        0..=160 => 1,
-        161..=320 => 16,
-        321..=640 => 32,
-        _ => 64,
-    };
-    side.next_multiple_of(step)
-}
+/// An image file, and the sizes wanted of it.
+pub type Wanted = (String, Vec<(u32, u32)>);
 
 /// What [`ImageAtlas::lookup`] found.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lookup {
-    /// In the atlas at this texel rectangle.
-    Ready([f32; 4]),
+    /// In the atlas.
+    Ready {
+        /// Its texel rectangle.
+        uv: [f32; 4],
+        /// How far it has faded in, from 0 to 1: a picture that took a
+        /// moment to decode settles in rather than popping up.
+        seen: f32,
+    },
     /// Being decoded (or queued).
     Loading,
     /// The file is not a readable image.
     Failed,
 }
 
+/// Seconds a decoded picture takes to fade in.
+const FADE: f32 = 0.16;
+
+/// A thumbnail in the atlas.
+struct Placed {
+    /// Its size, as asked for.
+    size: (u32, u32),
+    uv: [f32; 4],
+    shelf: u16,
+    /// When it was first drawn.
+    since: Option<f32>,
+}
+
 /// CPU side of the image atlas.
 pub struct ImageAtlas {
-    entries: HashMap<ImageKey, ([f32; 4], u16)>,
+    /// The thumbnails of each file, by its path: a lookup allocates nothing.
+    entries: HashMap<String, Vec<Placed>>,
     shelves: Shelves,
     /// Decodes in flight, and misses not yet handed to [`ImageAtlas::take_wanted`].
     pending: HashSet<ImageKey>,
     wanted: Vec<ImageKey>,
     /// Files that did not decode; not retried.
     failed: HashSet<String>,
+    /// The time in seconds, set before each frame: what pictures fade in by.
+    pub now: f32,
+    /// A picture drawn this frame is still fading in: another frame is due.
+    pub fading: bool,
     /// Thumbnails not yet copied to the GPU texture.
     pub uploads: Vec<Upload>,
 }
@@ -89,6 +102,8 @@ impl Default for ImageAtlas {
             pending: HashSet::new(),
             wanted: Vec::new(),
             failed: HashSet::new(),
+            now: 0.0,
+            fading: false,
             uploads: Vec::new(),
         }
     }
@@ -98,29 +113,40 @@ impl ImageAtlas {
     /// Starts a frame, for least-recently-used eviction.
     pub fn next_frame(&mut self) {
         self.shelves.next_frame();
+        self.fading = false;
     }
 
     /// Finds a thumbnail for drawing this frame, queueing a decode on a miss.
-    pub fn lookup(&mut self, key: &ImageKey) -> Lookup {
-        if let Some(&(uv, shelf)) = self.entries.get(key) {
-            self.shelves.touch(shelf);
-            return Lookup::Ready(uv);
+    pub fn lookup(&mut self, path: &str, (w, h): (u32, u32)) -> Lookup {
+        let placed = self.entries.get_mut(path).and_then(|of| of.iter_mut().find(|p| p.size == (w, h)));
+        if let Some(placed) = placed {
+            self.shelves.touch(placed.shelf);
+            let since = *placed.since.get_or_insert(self.now);
+            let seen = ((self.now - since) / FADE).clamp(0.0, 1.0);
+            self.fading |= seen < 1.0;
+            return Lookup::Ready { uv: placed.uv, seen: 1.0 - (1.0 - seen) * (1.0 - seen) };
         }
-        if self.failed.contains(&key.path) {
+        if self.failed.contains(path) || w == 0 || h == 0 || w > MAX_THUMB || h > MAX_THUMB {
             return Lookup::Failed;
         }
-        if key.w == 0 || key.h == 0 || key.w > MAX_THUMB || key.h > MAX_THUMB {
-            return Lookup::Failed;
-        }
-        if self.pending.insert(key.clone()) {
+        let key = ImageKey { path: path.to_owned(), w, h };
+        if !self.pending.contains(&key) {
             self.wanted.push(key.clone());
+            self.pending.insert(key);
         }
         Lookup::Loading
     }
 
-    /// Thumbnails to decode, each handed out once.
-    pub fn take_wanted(&mut self) -> Vec<ImageKey> {
-        std::mem::take(&mut self.wanted)
+    /// Files to decode with the sizes wanted of each, handed out once.
+    pub fn take_wanted(&mut self) -> Vec<Wanted> {
+        let mut files: Vec<Wanted> = Vec::new();
+        for ImageKey { path, w, h } in self.wanted.drain(..) {
+            match files.iter_mut().find(|(of, _)| *of == path) {
+                Some((_, sizes)) => sizes.push((w, h)),
+                None => files.push((path, vec![(w, h)])),
+            }
+        }
+        files
     }
 
     /// Stores a decoded thumbnail (`key.w`×`key.h` straight-alpha RGBA), or
@@ -141,7 +167,10 @@ impl ImageAtlas {
             return;
         };
         if let Some(shelf) = slot.evicted {
-            self.entries.retain(|_, (_, s)| *s != shelf);
+            self.entries.retain(|_, of| {
+                of.retain(|placed| placed.shelf != shelf);
+                !of.is_empty()
+            });
         }
         self.uploads.push(Upload {
             x: slot.x,
@@ -151,47 +180,32 @@ impl ImageAtlas {
             data: pad(&pixels, key.w, key.h, 4),
         });
         let uv = [slot.x as f32, slot.y as f32, key.w as f32, key.h as f32];
-        self.entries.insert(key, (uv, slot.shelf));
+        let placed = Placed { size: (key.w, key.h), uv, shelf: slot.shelf, since: None };
+        self.entries.entry(key.path).or_default().push(placed);
     }
 }
 
-/// Decodes the image at `key.path` and scales it to cover `key.w`×`key.h`,
-/// cropping the overflow evenly. Slow: run it on a worker thread.
-///
-/// # Errors
-/// A human-readable reason: unreadable, too large, or not a PNG, JPEG or
-/// WebP.
-pub fn thumbnail(key: &ImageKey) -> Result<Vec<u8>, String> {
-    // A picture the app paints itself.
-    if let Some(pixels) = crate::scenery::paint(&key.path, key.w, key.h) {
-        return Ok(pixels);
+/// Decodes the image at `path` once, and hands `each` its thumbnails: the
+/// picture scaled to cover each of `sizes`, the overflow cropped evenly (or
+/// why there is none: unreadable, too large, or not a PNG, JPEG or WebP).
+/// Slow: run it on a worker thread.
+pub fn thumbnails((path, sizes): Wanted, mut each: impl FnMut(ImageKey, Result<Vec<u8>, String>)) {
+    let decoded = read(&path).and_then(|bytes| decode(&bytes));
+    for (w, h) in sizes {
+        let pixels = decoded.as_ref().map_err(Clone::clone).map(|(rgba, sw, sh, orientation)| {
+            // Orientations 5–8 swap the axes: scale for the transposed size.
+            let (tw, th) = if *orientation >= 5 { (h, w) } else { (w, h) };
+            orient(cover(rgba, *sw, *sh, tw, th), tw, th, *orientation)
+        });
+        each(ImageKey { path: path.clone(), w, h }, pixels);
     }
-    let mut bytes = Vec::new();
-    fs::File::open(&key.path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_FILE {
-        return Err("the file is too large".into());
-    }
-    let (rgba, w, h, orientation) = decode(&bytes)?;
-    // Orientations 5–8 swap the axes: scale for the transposed size.
-    let swap = orientation >= 5;
-    let (tw, th) = if swap { (key.h, key.w) } else { (key.w, key.h) };
-    let small = cover(&rgba, w, h, tw, th);
-    Ok(orient(small, tw, th, orientation))
 }
 
-/// Encodes straight-alpha RGBA, `w` by `h`, as a PNG.
-///
-/// # Errors
-/// `rgba` does not hold that many pixels.
-pub fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+/// The bytes of the image file at `path`, unless it is too large.
+fn read(path: impl AsRef<std::path::Path>) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, w, h);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
-    Ok(bytes)
+    fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_FILE { Err("the file is too large".into()) } else { Ok(bytes) }
 }
 
 /// Decodes a PNG, JPEG or WebP to straight-alpha RGBA, with its EXIF
@@ -367,11 +381,7 @@ pub fn cover(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
 /// A human-readable reason: unreadable, too large, or not a PNG, JPEG or
 /// WebP.
 pub fn png_bytes(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_FILE {
-        return Err("the portrait is too large".into());
-    }
+    let bytes = read(path)?;
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Ok(bytes);
     }
@@ -427,6 +437,13 @@ mod tests {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header().unwrap().write_image_data(pixels).unwrap();
         out
+    }
+
+    /// The one thumbnail of `key`.
+    fn thumbnail(key: &ImageKey) -> Result<Vec<u8>, String> {
+        let mut made = Err("nothing was made".to_owned());
+        thumbnails((key.path.clone(), vec![(key.w, key.h)]), |_, pixels| made = pixels);
+        made
     }
 
     #[test]
@@ -497,22 +514,26 @@ mod tests {
         let (w, h) = thumb_size(1140.0, 636.0);
         assert_eq!((w, h), (MAX_THUMB, 571));
         let mut atlas = ImageAtlas::default();
-        assert_eq!(atlas.lookup(&ImageKey { path: "x".into(), w, h }), Lookup::Loading, "decoded, not refused");
+        assert_eq!(atlas.lookup("x", (w, h)), Lookup::Loading, "decoded, not refused");
     }
 
     #[test]
-    fn atlas_queues_each_miss_once() {
+    fn atlas_queues_each_miss_once_and_fades_it_in() {
         let mut atlas = ImageAtlas::default();
-        let key = ImageKey { path: "x".into(), w: 2, h: 2 };
-        assert_eq!(atlas.lookup(&key), Lookup::Loading);
-        assert_eq!(atlas.lookup(&key), Lookup::Loading);
-        assert_eq!(atlas.take_wanted(), std::slice::from_ref(&key));
+        assert_eq!(atlas.lookup("x", (2, 2)), Lookup::Loading);
+        assert_eq!(atlas.lookup("x", (2, 2)), Lookup::Loading);
+        assert_eq!(atlas.lookup("x", (3, 3)), Lookup::Loading);
+        assert_eq!(atlas.take_wanted(), [("x".to_owned(), vec![(2, 2), (3, 3)])], "one file, decoded once");
         assert!(atlas.take_wanted().is_empty());
-        atlas.insert(key.clone(), Ok(vec![0; 16]));
-        assert!(matches!(atlas.lookup(&key), Lookup::Ready(_)));
+        atlas.insert(ImageKey { path: "x".into(), w: 2, h: 2 }, Ok(vec![0; 16]));
         assert_eq!(atlas.uploads.len(), 1);
-        let broken = ImageKey { path: "y".into(), w: 2, h: 2 };
-        atlas.insert(broken.clone(), Err("bad".into()));
-        assert_eq!(atlas.lookup(&broken), Lookup::Failed);
+        // It fades in from the first frame that draws it, however late that is.
+        atlas.now = 5.0;
+        assert!(matches!(atlas.lookup("x", (2, 2)), Lookup::Ready { seen: 0.0, .. }) && atlas.fading);
+        atlas.next_frame();
+        atlas.now = 6.0;
+        assert!(matches!(atlas.lookup("x", (2, 2)), Lookup::Ready { seen: 1.0, .. }) && !atlas.fading);
+        atlas.insert(ImageKey { path: "y".into(), w: 2, h: 2 }, Err("bad".into()));
+        assert_eq!(atlas.lookup("y", (2, 2)), Lookup::Failed);
     }
 }

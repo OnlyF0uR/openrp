@@ -5,6 +5,8 @@
 //! one it starts a new line, unless its editor takes no line breaks (a list
 //! that wraps, like tags). Tab cycles through the fields.
 
+use std::rc::Rc;
+
 use crate::clipboard::Clipboard;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -27,7 +29,7 @@ pub struct Fields {
     /// The field a mouse drag is selecting in.
     selecting: Option<usize>,
     /// Each field's layout from the last frame, for the arrow keys.
-    layouts: Vec<Option<TextLayout>>,
+    layouts: Vec<Option<Rc<TextLayout>>>,
     /// The focused field's caret, for placing the input method's window.
     caret: Option<Rect>,
     /// Another group of fields has the keys: none of these shows focus
@@ -207,7 +209,7 @@ impl Fields {
     /// Lays out field `index` for a box `width` wide: wrapped when it is
     /// multi-line.
     #[must_use]
-    pub fn layout(&self, p: &Painter, index: usize, width: f32) -> TextLayout {
+    pub fn layout(&self, p: &Painter, index: usize, width: f32) -> Rc<TextLayout> {
         let wrap = self.multiline[index].then_some(width - 2.0 * FIELD_PAD.0);
         p.layout(self.editors[index].text(), theme::BODY, wrap)
     }
@@ -222,7 +224,7 @@ impl Fields {
         p: &mut Painter,
         ui: &mut Ui,
         rect: Rect,
-        layout: TextLayout,
+        layout: Rc<TextLayout>,
         placeholder: &str,
         interactive: bool,
     ) {

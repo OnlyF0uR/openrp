@@ -212,8 +212,7 @@ impl Chat {
             icon::draw(p, icon::ARROW_RIGHT, (rect.x + 20.0, rect.y + IDEA_H * 0.5), 14.0, ink);
             // The ideas go with one button, on the first.
             let right = if index == 0 { rect.right() - 36.0 } else { rect.right() - 12.0 };
-            let mut text = p.layout(&line.replace('*', ""), theme::SMALL, None);
-            text.truncate(p.fonts, right - rect.x - 38.0);
+            let text = p.line(&line.replace('*', ""), theme::SMALL, right - rect.x - 38.0);
             let color = fade(mix(t.text_muted, t.text, hover), appear);
             p.text(&text, rect.x + 38.0, rect.y + (IDEA_H - text.height()) * 0.5, color);
             let shut = Rect::new(rect.right() - 32.0, rect.y + 5.0, 26.0, 26.0);

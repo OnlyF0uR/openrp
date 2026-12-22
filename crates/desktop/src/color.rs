@@ -262,9 +262,8 @@ impl ColorPicker {
         p.rect(preview, shown, 11.0);
         let field = Rect::new(preview.right() + 10.0, top, 112.0, ROW_H);
         p.bordered(field, t.surface, theme::RADIUS_SM, 1.0, t.border_focus);
-        let mut text = p.layout(self.hex.text(), theme::SMALL, None);
-        let caret_x = text.caret(self.hex.cursor()).0;
-        text.truncate(p.fonts, field.w - 20.0);
+        let text = p.line(self.hex.text(), theme::SMALL, field.w - 20.0);
+        let caret_x = p.layout(self.hex.text(), theme::SMALL, None).caret(self.hex.cursor()).0;
         let origin = (field.x + 10.0, field.y + (ROW_H - text.height()) * 0.5);
         p.text(&text, origin.0, origin.1, if theme::parse_hex(self.hex.text()).is_some() { t.text } else { t.danger });
         if ui.caret_visible() {
