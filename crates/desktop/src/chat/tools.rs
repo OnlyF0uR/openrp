@@ -298,7 +298,8 @@ fn unescaped(text: &str) -> String {
 /// A user's message in a story as shown (Markdown): what they wrote, with
 /// what is out of character (text in parentheses, and the instruction the
 /// OOC button added) as asides where they stand: muted, without their marks
-/// or a label (see [`ASIDE`]).
+/// or a label (see [`ASIDE`]). What a roll of the dice told the model is not
+/// theirs, and not shown.
 #[must_use]
 pub fn user_display(text: &str) -> String {
     // An aside's marks do not span lines: each line carries its own.
@@ -310,6 +311,7 @@ pub fn user_display(text: &str) -> String {
         lines.collect::<Vec<_>>().join("\n")
     };
     let (said, instruction) = split_ooc(text);
+    let instruction = instruction.map(super::dice::without_note).filter(|told| !told.is_empty());
     let mut shown = String::new();
     let mut at = 0;
     for span in asides(said) {

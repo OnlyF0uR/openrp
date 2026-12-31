@@ -151,8 +151,9 @@ cargo clippy --workspace --all-targets
   unexpected** (`/twist`), **Someone arrives** (`/arrive`, in a story). Each is sent as an
   instruction out of character. **Give me ideas** (`/ideas`) has the AI suggest three things you
   could do next, over the composer; one clicked is typed there, to change and send. **Roll dice**
-  (`/roll 2d6+3 to climb the wall`): the app rolls, not the model, and the story takes the result
-  as it fell.
+  (`/roll 2d6+3 to climb the wall`): the app rolls, not the model, and decides what it means:
+  critical failure, failure, partial success, success or critical success (on a d20: 1, 2–7, 8–12,
+  13–19, 20; a bonus counts). The roll and that verdict show in your message, and the story follows them.
 - **Branch**: from any of your turns, a copy of the story up to there, its cast, scene and
   memories as they stood, to see where else it could go.
 - **Names that hold**: models are loose with names, so a name finds its character ignoring
