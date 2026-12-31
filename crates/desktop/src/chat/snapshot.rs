@@ -13,7 +13,7 @@ use openrp_core::{
 };
 use serde_json::json;
 
-use super::{Chat, Menu, Page, Reasoning, tools};
+use super::{Chat, Entry, Menu, Page, Reasoning, tools};
 use crate::gpu::Offscreen;
 use crate::image::ImageAtlas;
 use crate::library::Kind;
@@ -166,6 +166,13 @@ fn screens(dir: &Path) -> Vec<(&'static str, Chat)> {
     characters.show(Page::Library(Kind::Character));
     let mut hello = home(dir);
     hello.chat_with("tobin", true, &mut Vec::new());
+    let mut dice = story(dir);
+    let mut fall = [13, 4, 1].into_iter();
+    let rolled = super::dice::roll_with("I crouch by the lock.\n/roll d20 pick it quietly\n/roll 2d6+3", || {
+        fall.next().unwrap_or_default()
+    });
+    let id = dice.next_id();
+    dice.current().entries.push(Entry::new(id, StoredMessage::new(Role::User, rolled)));
     let mut nudge = story(dir);
     nudge.menu = Some(Menu::Steer);
     let mut ideas = tale(dir, 0, "The lamp room of the lighthouse; mist against the glass, a bell below.");
@@ -241,6 +248,7 @@ fn screens(dir: &Path) -> Vec<(&'static str, Chat)> {
         ("rename", rename),
         ("ooc", ooc),
         ("nudge", nudge),
+        ("dice", dice),
         ("ideas", ideas),
         ("context", context),
         ("novel", novel),
