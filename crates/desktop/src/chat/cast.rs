@@ -209,7 +209,8 @@ impl Chat {
         let newcomers = said.filter(|e| !super::steer::is_nudge(&e.message.content)).map_or_else(Vec::new, |e| {
             super::names::unknown(&e.message.content, &conversation.cast, conversation.player.as_ref())
         });
-        let since = super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast);
+        let mut since = super::stream::cast_since(conversation.prompt_cast.as_deref(), &conversation.cast);
+        since.gone.extend(conversation.still_named());
         Some(super::stream::story_state(
             (conversation.player.as_ref().map(|p| p.name.as_str()), &newcomers),
             (&conversation.cast, &since, self.look.minds()),
@@ -321,6 +322,7 @@ impl Chat {
     fn change_cast(&mut self, actions: &mut Vec<Action>, change: impl FnOnce(&mut Vec<CastMember>)) {
         let conversation = self.current();
         change(&mut conversation.cast);
+        conversation.recast();
         conversation.save(actions);
     }
 

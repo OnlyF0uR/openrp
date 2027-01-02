@@ -114,8 +114,10 @@ impl Conversation {
 
     /// Entries in `range` are about to go: a summary after them that keeps
     /// some of them word for word keeps fewer, and a prompt among them the
-    /// memory reviews read counts no more.
+    /// memory reviews read counts no more. Nor is the model told any more of
+    /// someone only they brought in.
     fn forget(&mut self, range: &Range<usize>) {
+        self.recast();
         let prompts_before = self.entries[..range.start].iter().filter(|e| e.message.is_prompt()).count();
         let removed = self.entries[range.clone()].iter().filter(|e| e.message.is_prompt()).count();
         let read = self.reviewed.saturating_sub(prompts_before).min(removed);
@@ -584,6 +586,100 @@ mod tests {
         let story = chat.find(from).expect("still there");
         assert_eq!((story.entries.len(), story.memories.len(), story.reviewed), (4, 2, 2));
         assert!(!story.cast[0].present);
+    }
+
+    /// All a request says: its prompt, and its input with the state.
+    fn sent(job: &SendJob) -> String {
+        format!("{}\n{:?}", job.instructions, job.input())
+    }
+
+    fn member(name: &str, description: &str) -> openrp_core::CastMember {
+        openrp_core::CastMember {
+            id: name.to_lowercase(),
+            name: name.into(),
+            description: description.into(),
+            present: true,
+            ..openrp_core::CastMember::default()
+        }
+    }
+
+    #[test]
+    fn a_new_start_tells_nothing_of_the_old_story() {
+        // Whatever the first story writes down anywhere says SECRET.
+        let first = [(
+            "speak",
+            r#"{"plan":"SECRET","scene":"The SECRET lake.","introduce":[{"name":"Prim","description":"A healer."}],"messages":[{"character":"Rue","action":"SECRET","text":"SECRET"},{"character":"Prim","text":"SECRET"}],"minds":[{"character":"Rue","mind":"SECRET"}],"leave":["Rue"],"gone":["Thresh"]}"#,
+        )];
+        let second = [
+            ("speak", r#"{"scene":"","messages":[{"character":"Prim","text":"SECRET"}]}"#),
+            ("update_character", r#"{"character":"Rue","name":"SECRET Rue","description":"Mourns Thresh. SECRET"}"#),
+            ("update_character", r#"{"character":"Prim","name":"","description":"SECRET"}"#),
+            ("remember", r#"{"memories":["SECRET"]}"#),
+        ];
+        let turn = |chat: &mut Chat, calls: &[(&str, &str)]| {
+            chat.composer.insert("SECRET");
+            let mut actions = Vec::new();
+            chat.send(&mut actions);
+            let Some(Action::Send(job)) = actions.pop() else { panic!("not sent") };
+            let call = |(name, arguments): &(&str, &str)| ToolCall {
+                call_id: format!("{name}{}", arguments.len()),
+                name: (*name).into(),
+                arguments: (*arguments).into(),
+                extra: String::new(),
+            };
+            let completion = Completion { tool_calls: calls.iter().map(call).collect(), ..Completion::default() };
+            chat.stream_event(job.conversation, job.stream, StreamEvent::Completed(completion));
+            chat.stream_end(job.conversation, job.stream, Ok(true), &mut actions);
+        };
+        for frame in [true, false] {
+            let mut chat = story();
+            chat.current().cast = vec![member("Rue", "A girl from 11."), member("Thresh", "Big.")];
+            turn(&mut chat, &first);
+            turn(&mut chat, &second);
+            let old = chat.current();
+            assert!(!old.cast.iter().any(|m| m.name == "Thresh") && old.cast[0].description.contains("SECRET"));
+            assert!(old.memories == ["SECRET"] && old.scene.contains("SECRET"));
+
+            let from = chat.current;
+            if frame {
+                chat.duplicate(from, true, &mut Vec::new());
+            } else {
+                chat.clear(&mut Vec::new());
+            }
+            assert_ne!(chat.current, from);
+            let cast: Vec<(&str, &str, bool)> =
+                chat.current().cast.iter().map(|m| (m.name.as_str(), m.description.as_str(), m.present)).collect();
+            assert_eq!(cast, [("Rue", "A girl from 11.", true), ("Thresh", "Big.", true), ("Prim", "A healer.", true)]);
+            let said = sent(&answer(&mut chat, "Hello.", RUE));
+            assert!(!said.contains("SECRET") && !said.contains("# Gone"), "frame {frame}: {said}");
+        }
+    }
+
+    #[test]
+    fn someone_cleared_out_is_told_of_no_more() {
+        let mut chat = story();
+        chat.current().cast = vec![member("Rue", "A girl from 11."), member("Thresh", "Died at the SECRET lake.")];
+        let first = sent(&answer(&mut chat, "Hello.", RUE));
+        assert!(first.contains("SECRET"), "he is in the prompt");
+        // Removed, nothing of him is sent: no turn of this story names him.
+        chat.member_menu_picked(1, 2, &mut Vec::new());
+        let said = sent(&answer(&mut chat, "Anyone else?", RUE));
+        assert!(!said.contains("SECRET") && !said.contains("Thresh"), "{said}");
+        // Someone the turns did show is said to be gone, so as not to act again.
+        chat.member_menu_picked(0, 2, &mut Vec::new());
+        let said = sent(&answer(&mut chat, "Hm.", THRESH));
+        assert!(!said.contains("## Rue") && said.contains("never act or speak again. Rue"), "{said}");
+
+        // A description rewritten by hand leaves nothing of the old one.
+        let mut chat = story();
+        chat.current().cast = vec![member("Rue", "Saw the SECRET.")];
+        answer(&mut chat, "Hello.", LEAVES);
+        chat.edit_member(0);
+        chat.character_form().expect("open").fields.replace(1, "A girl from 11.");
+        chat.submit_form(&mut Vec::new());
+        assert_eq!(chat.current().cast[0].description, "A girl from 11.");
+        let said = sent(&answer(&mut chat, "Again.", LEAVES));
+        assert!(said.contains("A girl from 11.") && !said.contains("SECRET"), "{said}");
     }
 
     #[test]

@@ -615,6 +615,7 @@ impl Chat {
             Subject::Direction(direction) => (conversation.note, conversation.direction) = (name, direction),
             Subject::Memory | Subject::Generate { .. } => {}
         }
+        conversation.recast();
         conversation.save(actions);
         if begins {
             self.greet(actions);
