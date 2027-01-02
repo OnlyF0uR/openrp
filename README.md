@@ -263,7 +263,10 @@ cargo clippy --workspace --all-targets
 - **Duplicate, export and delete**: a session's ⋯ in the sidebar deletes it,
   or (like `/duplicate` and `/frame`) copies it exactly, with every message, memory and the
   scene (replies are not billed twice), or as a **frame**: the world, your character, the cast
-  and the direction, ready for a new story (for a chat, **Start over**: the same setup, opened
+  and the direction, ready for a new story with nothing of the old one in it: the cast is as it was
+  before the story changed it, so someone who died is back, a description or name the AI rewrote is
+  as you had it (what you changed yourself stays), and those it brought in are as they first were
+  (for a chat, **Start over**: the same setup, opened
   by their greeting again). **Export as text** saves a readable transcript.
   A notice then offers the folder it went to.
 - **Pinned stories**: **Pin** in a session's ⋯ keeps it at the top of the sidebar, under
@@ -284,7 +287,7 @@ cargo clippy --workspace --all-targets
 - **Slash commands** in the composer, completed as you type (Tab completes, Enter runs, Esc
   dismisses): `/go`, `/skip`, `/twist`, `/arrive`, `/ideas`, `/roll`, `/continue` (in a chat), `/impersonate`, `/note`, `/memory`, `/memorize`,
   `/duplicate`, `/frame`, and `/clear`, which deletes the open story and starts it over in the
-  same world, cast and note.
+  same world, cast and note, as a frame does.
 - **Emoji and CJK**: colour emoji (Twemoji), and Chinese, Japanese and Korean text through the
   operating system's fonts, with input-method (IME) support for typing them.
 - **Looks**: the app draws its own title bar in the scheme's colours (drag it to move the

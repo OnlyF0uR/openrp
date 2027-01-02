@@ -464,9 +464,15 @@ struct Conversation {
     /// and again after each summary (when the cache starts over anyway),
     /// so whoever joins, changes or dies in between rides on the story
     /// state instead of rewriting the prompt and with it every cached
-    /// token after it (see `stream::cast_since`). In memory only: a
+    /// token after it (see `stream::cast_since`). What the user takes out
+    /// or rewrites must leave the prompt at once, and so must what a turn
+    /// taken back did: see [`Conversation::recast`]. In memory only: a
     /// restart takes it afresh.
     prompt_cast: Option<Vec<CastMember>>,
+    /// Names of those the prompt held until a [`Conversation::recast`]. The
+    /// model is told they are gone while the turns it reads name them, and
+    /// never of someone they do not. In memory only.
+    dismissed: Vec<String>,
     /// Who the user plays; `None` until they say.
     player: Option<Player>,
     /// Where the story is now and what it is like, as the model set it.
@@ -522,6 +528,7 @@ impl Conversation {
             world: None,
             cast: Vec::new(),
             prompt_cast: None,
+            dismissed: Vec::new(),
             player: None,
             scene: String::new(),
             memories: Vec::new(),
@@ -567,6 +574,34 @@ impl Conversation {
     /// yet (a story is saved and listed once the user says who they play).
     fn is_fresh(&self) -> bool {
         self.load == Load::Loaded && self.entries.is_empty() && self.player.is_none()
+    }
+
+    /// The user changed the cast, or took back turns that did: when the
+    /// prompt holds anyone who is gone, or as they no longer are, the next
+    /// request writes it afresh, so nothing of them is sent any more.
+    fn recast(&mut self) {
+        let Some(held) = self.prompt_cast.as_deref() else { return };
+        let since = stream::cast_since(Some(held), &self.cast);
+        let rewritten = since.changed.iter().any(|m| held.iter().any(|h| h.id == m.id));
+        if rewritten || !since.gone.is_empty() {
+            let gone: Vec<String> = since.gone.into_iter().map(str::to_owned).collect();
+            self.dismissed.retain(|name| !gone.contains(name));
+            self.dismissed.extend(gone);
+            self.prompt_cast = None;
+        }
+    }
+
+    /// Who was [dismissed](Conversation::dismissed) and is still named in
+    /// the turns, so the model must be told they are gone.
+    fn still_named(&self) -> impl Iterator<Item = &str> {
+        let named = |name: &str| {
+            self.entries
+                .iter()
+                .map(|e| &e.message)
+                .any(|m| m.content.contains(name) || m.tool_calls.iter().any(|made| made.call.arguments.contains(name)))
+        };
+        let cast = |name: &str| self.cast.iter().any(|m| names::same(&m.name, name));
+        self.dismissed.iter().map(String::as_str).filter(move |name| !cast(name) && named(name))
     }
 
     /// Asks to save it, once it has begun and been read: before that there
@@ -1211,27 +1246,15 @@ impl Chat {
     /// Copies conversation `id` into a new story and opens it: exactly,
     /// every message, memory and the scene included (its replies are not
     /// billed again), or as a `frame`: the world, player, cast and the user's
-    /// direction, but nothing that happened. A session not read yet is read
-    /// first, and copied once it is.
+    /// direction, but nothing that happened ([`start_over`]). A session not
+    /// read yet is read first, and copied once it is.
     pub(super) fn duplicate(&mut self, id: u64, frame: bool, actions: &mut Vec<Action>) {
         let Some(source) = self.read_first(id, Pending::Duplicate(frame), actions) else { return };
         let mut session = source.to_session();
         let now = unix_now();
         (session.id, session.created, session.updated, session.pinned) = (new_id(), now, now, false);
         if frame {
-            // Named by its first prompt, like any new story.
-            session.title.clear();
-            session.messages.clear();
-            session.memories.clear();
-            session.scene.clear();
-            session.reviewed = 0;
-            // Former names serve only turns that used them; unseen in the
-            // UI, they would tell the model what the old story was.
-            session.player.iter_mut().for_each(|p| p.aliases.clear());
-            session.cast.iter_mut().for_each(|m| {
-                m.aliases.clear();
-                m.mind.clear();
-            });
+            start_over(&mut session);
         } else {
             as_copy(&mut session);
         }
@@ -1316,18 +1339,15 @@ impl Chat {
             return;
         }
         let (id, mode, world) = (conversation.id, conversation.mode, conversation.world.clone());
-        let (mut cast, player) = (conversation.cast.clone(), conversation.player.clone());
-        for member in &mut cast {
-            member.mind.clear();
-        }
+        let mut session = conversation.to_session();
+        start_over(&mut session);
         let (note, direction) = (conversation.note.clone(), conversation.direction);
         let (model, reasoning) = (conversation.model.clone(), conversation.reasoning);
         self.delete_conversation(id, actions);
         let fresh = self.current();
         fresh.mode = mode;
         fresh.world = world;
-        fresh.cast = cast;
-        fresh.player = player;
+        (fresh.cast, fresh.player) = (session.cast, session.player);
         (fresh.note, fresh.direction) = (note, direction);
         (fresh.model, fresh.reasoning) = (model, reasoning);
         // The story begins again at once, so it is saved and listed again.
@@ -2337,6 +2357,56 @@ fn frame(p: &mut Painter, canvas: Rect) {
 fn memories_label(count: usize, reviewing: bool) -> String {
     let updating = if reviewing { " …" } else { "" };
     if count == 0 { format!("Memories{updating}") } else { format!("Memories · {count}{updating}") }
+}
+
+/// Takes `session` back to how it began, for a new story with the same
+/// setup: nothing that happened in it may reach the model again. Of its
+/// messages, memories and scene nothing is left, nor of former names and
+/// thoughts, which the app shows nowhere or barely. The cast is as it was
+/// before the model changed it, unless the user did since: with the names
+/// and descriptions they had, and with those back who died or left for
+/// good. Those the story itself brought in stay, as they were first
+/// described, except the ones it also took out.
+// ponytail: what a deleted turn, or a story from before changes were kept,
+// did to a description stays in it; asking the library would undo the user's
+// own edits too.
+fn start_over(session: &mut Session) {
+    let cast = &mut session.cast;
+    let changes = || session.messages.iter().filter_map(|m| m.change.as_ref());
+    let introduced = |id: &str| changes().flat_map(|c| &c.cast).any(|(before, m)| before.is_none() && m.id == id);
+    for change in changes().rev() {
+        for (before, after) in change.cast.iter().rev() {
+            let Some(before) = before else { continue };
+            let Some(member) = cast.iter_mut().find(|m| m.id == after.id) else { continue };
+            if member.name == after.name {
+                member.name.clone_from(&before.name);
+            }
+            // Someone who only spoke was described later: that stays.
+            if member.description == after.description && !before.description.trim().is_empty() {
+                member.description.clone_from(&before.description);
+            }
+            if member.present == after.present {
+                member.present = before.present;
+            }
+        }
+        for (index, member) in &change.removed {
+            let back = cast.iter().any(|m| m.id == member.id || names::same(&m.name, &member.name));
+            if !back && !introduced(&member.id) {
+                cast.insert((*index).min(cast.len()), member.clone());
+            }
+        }
+    }
+    for member in cast {
+        member.aliases.clear();
+        member.mind.clear();
+    }
+    session.player.iter_mut().for_each(|p| p.aliases.clear());
+    // Named by its first prompt, like any new story.
+    session.title.clear();
+    session.messages.clear();
+    session.memories.clear();
+    session.scene.clear();
+    session.reviewed = 0;
 }
 
 /// Marks `session` as a copy of a story kept here: named so, and unbilled.
